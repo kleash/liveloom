@@ -437,11 +437,10 @@ struct TextPanel: View {
                     ForEach(Overlay.Place.allCases, id: \.self) { p in
                         Button(p.rawValue) { o.wrappedValue.center = CGPoint(x: 0.5, y: centerY(p)) }.accessibilityIdentifier("textPanel\(p.rawValue)")
                     }
-                    Spacer()
-                    AnimationRow(overlay: o, play: play)
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                AnimationRow(overlay: o, play: play).frame(maxWidth: .infinity, alignment: .leading)
             case .caption(let c):
                 Picker("Look", selection: c.look) { ForEach(Caption.Look.allCases, id: \.self) { Text($0.rawValue) } }
                     .pickerStyle(.segmented).accessibilityIdentifier("textPanelLook")

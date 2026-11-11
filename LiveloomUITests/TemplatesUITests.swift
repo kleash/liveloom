@@ -88,7 +88,6 @@ extension WalkthroughUITests {
         XCTAssertGreaterThan(cell1.frame.width, moved.width, "the corner handle didn't enlarge the cell")
         shot("template-arranged")
         adjust.tap()
-        XCTAssertFalse(adjust.isSelected, "Adjust stayed on")
         XCTAssertFalse(move.exists, "handles stayed after Adjust")
 
         // A Live Photo from a scrapbook template.

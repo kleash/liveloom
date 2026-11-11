@@ -66,7 +66,7 @@ struct ContentView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            ScrollViewReader { scroller in ScrollView {
                 VStack(spacing: 16) {
                     // The shared library only gives picks their asset identifiers; reading assets still needs no permission.
                     PhotosPicker(selection: $selection, maxSelectionCount: 30, selectionBehavior: .ordered,
@@ -140,7 +140,12 @@ struct ContentView: View {
                             TipLine(statuses: designing ? ["Sending \(items.count) previews and your brief to Claude…", "Waiting for Claude's design…"]
                                 : ["Sending \(items.count) previews to Claude…", "Waiting for Claude's layout…"])
                         }
-                        Toggle("Adjust", systemImage: "hand.draw", isOn: Binding(get: { adjustOn }, set: { adjustOn = $0; selectedFrame = nil }))
+                        Toggle("Adjust", systemImage: "hand.draw", isOn: Binding(get: { adjustOn }, set: { on in
+                            adjustOn = on
+                            selectedFrame = nil
+                            // The page can't scroll while adjusting, so bring the whole preview into view first.
+                            if on { withAnimation { scroller.scrollTo("preview", anchor: .bottom) } }
+                        }))
                             .toggleStyle(.button)
                             .font(.callout)
                             .frame(maxWidth: .infinity, alignment: .trailing)
@@ -158,6 +163,7 @@ struct ContentView: View {
                             .accessibilityIdentifier("swapBanner")
                         }
                         preview(layout).frame(maxHeight: min(max(560, visibleHeight * 0.62), visibleHeight - 32)).disabled(arranging || !loading.isEmpty)
+                            .id("preview")
                         autoArrangeControls
                         HStack {
                             Button { exportTask = Task { await export(as: "Live Photo") } } label: {
@@ -195,7 +201,7 @@ struct ContentView: View {
                 .padding()
                 .frame(maxWidth: 720)
                 .frame(maxWidth: .infinity)
-            }
+            } }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
             .scrollDisabled(adjustOn) // drags on the preview adjust it rather than scroll the page
             .accessibilityHidden(editingText != nil)
