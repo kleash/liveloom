@@ -193,28 +193,38 @@ func captionImage(_ caption: Caption, size: CGSize) -> CGImage? {
 /// `progress` gets the fraction done and the stage running ("Preparing clip 2 of 6", "Composing frames").
 func exportLivePhoto(items: [CollageItem], rects: [CGRect], canvas: CGSize, style: CollageStyle = CollageStyle(), length: Double = 3,
                      overlays: [Overlay] = [], progress: @escaping (Double, String) -> Void = { _, _ in }) async throws -> (photo: URL, video: URL) {
-    let out = try await renderCollage(items: items, rects: rects, canvas: canvas, style: style, length: length, overlays: overlays, keyOnly: false, progress: progress)
+    try await exportLivePhoto(items: items, layout: .grid(rects), canvas: canvas, style: style, length: length, overlays: overlays, progress: progress)
+}
+
+/// As above, for a grid or a free template (see placedCells).
+func exportLivePhoto(items: [CollageItem], layout: CollageLayout, canvas: CGSize, style: CollageStyle = CollageStyle(), length: Double = 3,
+                     overlays: [Overlay] = [], progress: @escaping (Double, String) -> Void = { _, _ in }) async throws -> (photo: URL, video: URL) {
+    let out = try await renderCollage(items: items, layout: layout, canvas: canvas, style: style, length: length, overlays: overlays, keyOnly: false, progress: progress)
     return (out.photo, out.video!)
 }
 
 /// The Live Photo's key photo alone (the frame it shows when not playing) as a plain JPEG still, decoding only that frame of each clip.
 func exportPhoto(items: [CollageItem], rects: [CGRect], canvas: CGSize, style: CollageStyle = CollageStyle(), length: Double = 3,
                  overlays: [Overlay] = [], progress: @escaping (Double, String) -> Void = { _, _ in }) async throws -> URL {
-    try await renderCollage(items: items, rects: rects, canvas: canvas, style: style, length: length, overlays: overlays, keyOnly: true, progress: progress).photo
+    try await exportPhoto(items: items, layout: .grid(rects), canvas: canvas, style: style, length: length, overlays: overlays, progress: progress)
 }
 
-private func renderCollage(items: [CollageItem], rects: [CGRect], canvas: CGSize, style: CollageStyle, length: Double, overlays: [Overlay], keyOnly: Bool,
+func exportPhoto(items: [CollageItem], layout: CollageLayout, canvas: CGSize, style: CollageStyle = CollageStyle(), length: Double = 3,
+                 overlays: [Overlay] = [], progress: @escaping (Double, String) -> Void = { _, _ in }) async throws -> URL {
+    try await renderCollage(items: items, layout: layout, canvas: canvas, style: style, length: length, overlays: overlays, keyOnly: true, progress: progress).photo
+}
+
+private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: CGSize, style: CollageStyle, length: Double, overlays: [Overlay], keyOnly: Bool,
                            progress: @escaping (Double, String) -> Void) async throws -> (photo: URL, video: URL?) {
-    precondition(items.count == rects.count)
+    let placed = placedCells(layout, in: canvas, style: style) // the same description the preview draws
+    precondition(items.count == placed.count)
     let id = UUID().uuidString
     let videoURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(id).mov")
     let photoURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(id).jpg")
     let canvasRect = CGRect(origin: .zero, size: canvas)
-    let gap = style.gap(canvas.width), radius = style.radius(canvas.width)
-    let cells = rects.map { r in // Core Image is bottom-left
-        let c = cellFrame(r, in: canvas, gap: gap)
-        return CGRect(x: c.minX, y: canvas.height - c.maxY, width: c.width, height: c.height)
-    }
+    let ci = { (r: CGRect) in CGRect(x: r.minX, y: canvas.height - r.maxY, width: r.width, height: r.height) } // Core Image is bottom-left
+    var cells = [CGRect](repeating: .zero, count: items.count) // each item's picture area
+    for p in placed { cells[p.item] = ci(p.photo) }
 
     let spans = items.filter { $0.video != nil }.map { $0.trimEnd - $0.trimStart }
     let duration = spans.isEmpty ? 2.0 : min(length, spans.max()!)
@@ -267,27 +277,44 @@ private func renderCollage(items: [CollageItem], rects: [CGRect], canvas: CGSize
         }
     }
     let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
-    // CIColor needs RGB components; the default black is a greyscale CGColor.
-    let background = CIColor(cgColor: style.background.converted(to: colorSpace, intent: .defaultIntent, options: nil) ?? style.background)
+    let backdrop: Backdrop = if case .free(let t) = layout { t.backdrop } else { Backdrop(top: style.background) }
+    let background = backdrop.image(height: canvas.height).cropped(to: canvasRect)
     let overlayLayer = overlayImage(overlays, size: canvas).map { CIImage(cgImage: $0) } // the same drawing the preview shows
+    // Masks and decorations are drawn once, at the cell's size, and reused by every frame.
+    let looks = placed.map { p in
+        let m = decorationMargin(p.frame.size), at = ci(p.frame).insetBy(dx: -m, dy: -m).origin
+        let decoration = { (over: Bool) in
+            decorationImage(p.decoration, size: p.frame.size, over: over, scale: 1).map { CIImage(cgImage: $0).transformed(by: CGAffineTransform(translationX: at.x, y: at.y)) }
+        }
+        let mask = p.mask.flatMap { path in
+            let r = path.boundingBoxOfPath.integral
+            return maskImage(path, rect: r).map { CIImage(cgImage: $0).transformed(by: CGAffineTransform(translationX: r.minX, y: canvas.height - r.maxY)) }
+        }
+        let c = CGPoint(x: p.frame.midX, y: canvas.height - p.frame.midY) // clockwise on screen is negative in y-up space
+        let turn = p.rotation == 0 ? nil : CGAffineTransform(translationX: -c.x, y: -c.y).concatenating(CGAffineTransform(rotationAngle: -p.rotation))
+            .concatenating(CGAffineTransform(translationX: c.x, y: c.y))
+        return (k: p.item, mask: mask, under: decoration(false), over: decoration(true), turn: turn)
+    }
     /// Output frame `i`: every cell over the background, then the overlays.
     func compose(_ i: Int) throws -> CIImage {
-        var image = CIImage(color: background).cropped(to: canvasRect)
-        for k in items.indices {
-            let clip = cells[k]
+        var image = background
+        for look in looks {
+            let k = look.k, clip = cells[k]
             // A clip frame was encoded from clip.integral's origin (see cellFrames).
             guard var content = stills[k] ?? clipFrames[k].flatMap({ CIImage(contentsOf: frameFile(k, i % $0)) })?
                 .transformed(by: CGAffineTransform(translationX: clip.integral.minX, y: clip.integral.minY)).cropped(to: clip)
             else { throw CollageError("Item \(k + 1) has no picture.") }
+            // shortcut: captions are clipped by the cell's shape, so a bottom caption in a heart loses its ends; inset them per shape if that's seen.
             if let caption = captions[k] { content = caption.composited(over: content).cropped(to: clip) }
-            if radius > 0 {
-                let mask = CIFilter(name: "CIRoundedRectangleGenerator", parameters: ["inputExtent": CIVector(cgRect: clip), "inputRadius": radius, "inputColor": CIColor.white])!.outputImage!
-                image = content.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: image, kCIInputMaskImageKey: mask])
-            } else {
-                image = content.composited(over: image)
+            if let mask = look.mask {
+                content = content.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: CIImage.empty(), kCIInputMaskImageKey: mask])
             }
+            if let under = look.under { content = content.composited(over: under) }
+            if let over = look.over { content = over.composited(over: content) }
+            if let turn = look.turn { content = content.transformed(by: turn) }
+            image = content.composited(over: image)
         }
-        return overlayLayer.map { $0.composited(over: image).cropped(to: canvasRect) } ?? image
+        return overlayLayer.map { $0.composited(over: image).cropped(to: canvasRect) } ?? image.cropped(to: canvasRect)
     }
     /// The key photo JPEG; for a Live Photo, MakerApple tag 17 carries the content identifier, which pairs it with the video.
     func writePhoto(_ image: CGImage?, live: Bool) throws {

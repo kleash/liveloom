@@ -25,6 +25,7 @@ struct Draft: Codable {
     var quality: ExportQuality
     var length: Double
     var overlays: [Overlay]? // absent in drafts saved before overlays
+    var template: FreeTemplate? // a free template drawn instead of `layout`; absent for grids and in older drafts
 
     var folder: URL { draftsFolder.appendingPathComponent(id.uuidString) }
     var style: CollageStyle {
@@ -39,13 +40,13 @@ let draftsFolder = URL.applicationSupportDirectory.appendingPathComponent("Draft
 /// files from an earlier save of the same draft are removed only after the new `draft.json` is in place.
 @discardableResult
 func saveDraft(id: UUID? = nil, items: [CollageItem], layout: Layout, aspect: CanvasAspect, style: CollageStyle,
-               quality: ExportQuality, length: Double, overlays: [Overlay] = []) throws -> UUID {
+               quality: ExportQuality, length: Double, overlays: [Overlay] = [], template: FreeTemplate? = nil) throws -> UUID {
     let fm = FileManager.default
     let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
     var draft = Draft(id: id ?? UUID(), saved: Date(), items: [], layout: layout, aspect: aspect, spacing: style.spacing,
                       cornerRadius: style.cornerRadius,
                       background: style.background.converted(to: sRGB, intent: .defaultIntent, options: nil)?.components ?? [0, 0, 0, 1],
-                      quality: quality, length: length, overlays: overlays)
+                      quality: quality, length: length, overlays: overlays, template: template)
     let folder = draft.folder
     try fm.createDirectory(at: folder, withIntermediateDirectories: true)
     do {
@@ -90,7 +91,8 @@ func deleteDraft(_ id: UUID) {
 
 /// The draft's items, backed by fresh temporary copies of its media (so the collage's own cleanup never touches the draft).
 func openDraft(_ draft: Draft) async throws -> [CollageItem] {
-    guard draft.layout.cellCount == draft.items.count else { throw CollageError("This draft is damaged: its layout doesn't match its items.") }
+    guard draft.layout.cellCount == draft.items.count, draft.template.map({ $0.cells.count == draft.items.count }) ?? true
+    else { throw CollageError("This draft is damaged: its layout doesn't match its items.") }
     let fm = FileManager.default
     var items: [CollageItem] = [], copies: [URL] = []
     do {
