@@ -354,6 +354,12 @@ final class WalkthroughUITests: XCTestCase {
         XCTAssertEqual(overlayText.value as? String, "Hello there")
         for id in ["overlayFont", "overlaySize", "overlayColor", "overlayDelete", "overlayHeader", "overlayMiddle"] { XCTAssertTrue(el(id).exists, "\(id) missing") }
         el("overlayFooter").tap()
+        XCTAssertFalse(el("overlayPlay").isEnabled, "Play needs an animation")
+        el("overlayAnimation").tap()
+        XCTAssertTrue(app.buttons["Typewriter"].waitForExistence(timeout: 5), "animation choices missing")
+        app.buttons["Typewriter"].tap()
+        XCTAssertTrue(el("overlayPlay").isEnabled, "Play stays disabled with an animation")
+        el("overlayPlay").tap()
         shot("overlay-text-editor")
         el("overlayDone").tap()
         XCTAssertTrue(el("overlayDone").waitForNonExistence(timeout: 5))

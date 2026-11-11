@@ -133,4 +133,53 @@ final class OverlayTests: XCTestCase {
         defer { removeFiles(opened) }
         XCTAssertEqual(opened.count, 2)
     }
+
+    /// Sum of alpha over the image.
+    private func ink(_ image: CGImage?) -> Int {
+        guard let image else { return 0 }
+        let p = pixels(image)
+        return stride(from: 3, to: p.data.count, by: 4).reduce(0) { $0 + Int(p.data[$1]) }
+    }
+
+    func testEntranceAnimationsStartHiddenAndEndAtTheStaticDrawing() throws {
+        let size = CGSize(width: 600, height: 600)
+        for animation in Overlay.Animation.allCases where animation != .none {
+            let o = Overlay(kind: .text, text: "Hello there", size: 0.08, animation: animation)
+            var still = o
+            still.animation = .none
+            let finished = try XCTUnwrap(overlayImage([still], size: size)).dataProvider?.data as Data?
+            XCTAssertEqual(overlayImage([o], size: size, time: 1.5)?.dataProvider?.data as Data?, finished, "\(animation) at 1.5 s")
+            XCTAssertEqual(overlayImage([o], size: size)?.dataProvider?.data as Data?, finished, "\(animation) with no time is finished")
+            // A quarter in, not half: pop overshoots past full size around the middle.
+            let start = ink(overlayImage([o], size: size, time: 0)), early = ink(overlayImage([o], size: size, time: o.animationLength / 4))
+            let end = ink(overlayImage([still], size: size))
+            XCTAssertLessThan(start, end / 10, "\(animation) at 0 s should be absent or nearly so")
+            XCTAssert(early > start && early < end, "\(animation) early on should be partial: \(start) < \(early) < \(end)")
+        }
+        let typed = Overlay(kind: .text, text: "Hello there", size: 0.08, animation: .typewriter)
+        XCTAssertLessThan(ink(overlayImage([typed], size: size, time: typed.animationLength / 2)), ink(overlayImage([typed], size: size)) * 3 / 4,
+                          "typewriter mid-way shows fewer glyphs")
+        XCTAssertEqual(Overlay(kind: .text, text: String(repeating: "a", count: 50), animation: .typewriter).animationLength, 1.2)
+        XCTAssertEqual(Overlay(kind: .shape, animation: .typewriter).animationLength, 0, "stickers don't type")
+    }
+
+    func testAnimatedOverlayInVideoButFinishedInPhotoExport() async throws {
+        let typed = Overlay(kind: .text, text: "Hello", center: CGPoint(x: 0.5, y: Overlay.centerY(.footer)), size: 0.08, animation: .typewriter)
+        var still = typed
+        still.animation = .none
+        // The photo export (the key frame) shows the finished state.
+        let photoTyped = lightThirds(try await exported([typed])), photoStill = lightThirds(try await exported([still]))
+        XCTAssertEqual(photoTyped, photoStill)
+        XCTAssertGreaterThan(photoTyped[2], 100)
+        let black = try stillItem(CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 400, height: 400)))
+        let live = try await exportLivePhoto(items: [black], rects: whole, canvas: canvas, overlays: [typed])
+        defer { for url in [live.photo, live.video] { try? FileManager.default.removeItem(at: url) } }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: live.video))
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let first = lightThirds(try await generator.image(at: .zero).image)
+        let later = lightThirds(try await generator.image(at: CMTime(value: 45, timescale: 30)).image)
+        XCTAssertEqual(first[2], 0, "frame 0 is before the first letter")
+        XCTAssertGreaterThan(later[2], 100, "the text is complete by 1.5 s")
+    }
 }

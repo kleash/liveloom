@@ -13,6 +13,12 @@ or a still photo.
 - Generated layout templates for the number of items, draggable dividers, and your own saved templates (2–12 cells,
   up to 4 bands of up to 4 cells).
 - Long-press and drag to swap two cells.
+- Remove an item from its editor (Undo brings it back), or add and drop items in the picker ("Add or Change Photos"):
+  the other cells keep their places, sizes and edits, and the layout closes up or grows around them.
+- Text, emoji and drawn stickers (heart, star, arrow, speech bubble, sparkle, tape) over the whole collage: drag,
+  pinch and twist them into place, or snap text to the header, middle or footer; four fonts, colours, background
+  bars, and entrance animations (fade, slide up, pop, typewriter) that play at the start of the Live Photo and video.
+  Drawn the same in the preview and every export, and saved in drafts.
 - Per item: crop (pinch and drag), rotate, flip, filters, brightness, contrast and saturation; a filmstrip trimmer
   for videos and Live Photos that plays the selection and marks the cover frame; a caption (top, middle or bottom;
   S, M or L; three looks), drawn the same in the preview and every export, with optional ideas from Claude.
@@ -40,7 +46,7 @@ Run the `Liveloom` scheme on a simulator or device (for a device, pick your team
 Two test schemes:
 
 - `Liveloom`: unit tests (layout, Claude request/response handling, export). The export tests take about 16 minutes.
-- `LiveloomUI`: one end-to-end walkthrough. It picks the first four items in the simulator's photo library.
+- `LiveloomUI`: one end-to-end walkthrough. It picks the first four items in the simulator's photo library, then adds the fifth.
 
 ```sh
 xcodebuild test -project Liveloom.xcodeproj -scheme Liveloom -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max'

@@ -44,6 +44,7 @@ struct ContentView: View {
     @State private var overlays: [Overlay] = [] // text and stickers over the whole collage
     @State private var selectedOverlay: UUID?
     @State private var editingOverlay: UUID?
+    @State private var overlayPlay: Date? // when the editor's Play started the entrance animations on the preview
     @State private var proxies: [UUID: URL] = [:] // small upright copies of clips, by item id, for the moving preview
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -172,7 +173,7 @@ struct ContentView: View {
             }
             .sheet(isPresented: Binding(get: { editingOverlay != nil }, set: { if !$0 { editingOverlay = nil } })) {
                 if let k = overlays.firstIndex(where: { $0.id == editingOverlay }) {
-                    OverlayEditor(overlay: $overlays[k]) {
+                    OverlayEditor(overlay: $overlays[k], play: { overlayPlay = Date() }) {
                         overlays.remove(at: k)
                         editingOverlay = nil
                         selectedOverlay = nil
@@ -429,7 +430,12 @@ struct ContentView: View {
                         .accessibilityIdentifier("cell-\(i)")
                 }
                 LayoutDividers(layout: Binding(get: { layout }, set: { self.layout = $0 }), size: size)
-                OverlayLayer(overlays: $overlays, selected: $selectedOverlay, size: size) { editingOverlay = $0 }
+                OverlayLayer(overlays: $overlays, selected: $selectedOverlay, size: size, playStart: overlayPlay) { editingOverlay = $0 }
+                    .task(id: overlayPlay) { // back to the finished state once every entrance is done
+                        guard overlayPlay != nil else { return }
+                        try? await Task.sleep(for: .seconds((overlays.map(\.animationLength).max() ?? 0) + 0.4))
+                        if !Task.isCancelled { overlayPlay = nil }
+                    }
             }
         }
         .aspectRatio(aspect.size.width / aspect.size.height, contentMode: .fit)

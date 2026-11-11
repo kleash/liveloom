@@ -269,7 +269,14 @@ private func renderCollage(items: [CollageItem], rects: [CGRect], canvas: CGSize
     let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
     // CIColor needs RGB components; the default black is a greyscale CGColor.
     let background = CIColor(cgColor: style.background.converted(to: colorSpace, intent: .defaultIntent, options: nil) ?? style.background)
-    let overlayLayer = overlayImage(overlays, size: canvas).map { CIImage(cgImage: $0) } // the same drawing the preview shows
+    // The same drawing the preview shows: finished, or at the frame's time while an entrance animation runs.
+    let overlayLayer = overlayImage(overlays, size: canvas).map { CIImage(cgImage: $0) }
+    let animatedUntil = overlays.map(\.animationLength).max() ?? 0
+    /// Overlays for frame `i`; the key photo (and so the photo export) always shows them finished.
+    func overlaysAt(_ i: Int) -> CIImage? {
+        guard Double(i) / 30 < animatedUntil, i != keyIndex else { return overlayLayer }
+        return overlayImage(overlays, size: canvas, time: Double(i) / 30).map { CIImage(cgImage: $0) }
+    }
     /// Output frame `i`: every cell over the background, then the overlays.
     func compose(_ i: Int) throws -> CIImage {
         var image = CIImage(color: background).cropped(to: canvasRect)
@@ -287,7 +294,7 @@ private func renderCollage(items: [CollageItem], rects: [CGRect], canvas: CGSize
                 image = content.composited(over: image)
             }
         }
-        return overlayLayer.map { $0.composited(over: image).cropped(to: canvasRect) } ?? image
+        return overlaysAt(i).map { $0.composited(over: image).cropped(to: canvasRect) } ?? image
     }
     /// The key photo JPEG; for a Live Photo, MakerApple tag 17 carries the content identifier, which pairs it with the video.
     func writePhoto(_ image: CGImage?, live: Bool) throws {

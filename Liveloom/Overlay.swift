@@ -8,6 +8,8 @@ struct Overlay: Codable, Equatable, Identifiable {
     enum Background: String, Codable, CaseIterable { case none = "None", dark = "Dark bar", light = "Light bar" }
     enum Shape: String, Codable, CaseIterable { case heart, star, arrow, bubble, sparkle, tape }
     enum Place: String, Codable, CaseIterable { case header = "Header", middle = "Middle", footer = "Footer" }
+    /// How it enters at the start of the clip; typewriter is for text only.
+    enum Animation: String, Codable, CaseIterable { case none = "None", fade = "Fade", slideUp = "Slide up", pop = "Pop", typewriter = "Typewriter" }
 
     var id = UUID()
     var kind = Kind.text
@@ -19,6 +21,16 @@ struct Overlay: Codable, Equatable, Identifiable {
     var center = CGPoint(x: 0.5, y: 0.5) // in the unit canvas, top-left origin
     var size: CGFloat = 0.08 // text and emoji: font size; shapes: width; as a fraction of the canvas width
     var rotation: Double = 0 // degrees, clockwise
+    var animation = Animation.none
+
+    /// Seconds the entrance takes: 0.6, or for typewriter 0.06 per character up to 1.2.
+    var animationLength: Double {
+        switch animation {
+        case .none: 0
+        case .typewriter: kind == .text ? min(1.2, 0.06 * Double(text.count)) : 0
+        default: 0.6
+        }
+    }
 
     static func centerY(_ place: Place) -> CGFloat { [Place.header: 0.12, .middle: 0.5, .footer: 0.88][place]! }
 
@@ -35,11 +47,12 @@ struct Overlay: Codable, Equatable, Identifiable {
 }
 
 /// The overlay's drawing, unrotated, centred on the origin, for a canvas `width` pixels wide: its size and a draw call.
-private func overlayContent(_ o: Overlay, width: CGFloat) -> (size: CGSize, draw: () -> Void)? {
+/// `shown` characters of a text (typewriter); nil shows all.
+private func overlayContent(_ o: Overlay, width: CGFloat, shown: Int? = nil) -> (size: CGSize, draw: () -> Void)? {
     let s = o.size * width
     switch o.kind {
     case .text, .emoji:
-        let text = o.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = String(o.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(shown ?? .max))
         guard !text.isEmpty, s >= 1 else { return nil }
         let font: UIFont = switch (o.kind, o.font) {
         case (.emoji, _): .systemFont(ofSize: s)
@@ -131,18 +144,33 @@ private func shapePath(_ shape: Overlay.Shape) -> UIBezierPath {
 func overlaySize(_ o: Overlay, width: CGFloat) -> CGSize { overlayContent(o, width: width)?.size ?? .zero }
 
 /// `overlays`, in order, drawn over a transparent canvas of `size` pixels; nil when none draws anything. Everything
-/// scales with the canvas width, so the preview (screen pixels) and the exports (output pixels) match.
-func overlayImage(_ overlays: [Overlay], size: CGSize) -> CGImage? {
-    let drawn = overlays.compactMap { o in overlayContent(o, width: size.width).map { (o, $0) } }
+/// scales with the canvas width, so the preview (screen pixels) and the exports (output pixels) match. `time` is seconds
+/// into the clip for the entrance animations; nil (or past them) is the finished state.
+func overlayImage(_ overlays: [Overlay], size: CGSize, time: Double? = nil) -> CGImage? {
+    let drawn = overlays.compactMap { o in
+        let p = time.map { o.animationLength > 0 ? min(max($0 / o.animationLength, 0), 1) : 1 } ?? 1
+        let shown = o.animation == .typewriter && p < 1 ? Int((p * Double(o.text.count)).rounded(.down)) : nil
+        return overlayContent(o, width: size.width, shown: shown).map { (o, p, $0) }
+    }
     guard !drawn.isEmpty, size.width >= 1, size.height >= 1 else { return nil }
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     format.opaque = false
     return UIGraphicsImageRenderer(size: size, format: format).image { context in
         let cg = context.cgContext
-        for (o, content) in drawn {
+        for (o, p, content) in drawn {
+            let ease = 1 - pow(1 - p, 3) // ease-out cubic
             cg.saveGState()
             cg.translateBy(x: o.center.x * size.width, y: o.center.y * size.height)
+            switch o.animation {
+            case .fade: cg.setAlpha(ease)
+            case .slideUp: cg.setAlpha(ease); cg.translateBy(x: 0, y: (1 - ease) * size.height * 0.08)
+            case .pop: // grows from nothing with a small overshoot
+                let c = 1.7, q = p - 1, scale = max(1 + (c + 1) * pow(q, 3) + c * pow(q, 2), 0.001)
+                cg.setAlpha(min(1, p * 4))
+                cg.scaleBy(x: scale, y: scale)
+            case .none, .typewriter: break
+            }
             cg.rotate(by: o.rotation * .pi / 180)
             content.draw()
             cg.restoreGState()
@@ -169,14 +197,17 @@ struct OverlayLayer: View {
     @Binding var overlays: [Overlay]
     @Binding var selected: UUID?
     let size: CGSize
+    var playStart: Date? // set while the entrance animations play; otherwise the finished state shows
     let edit: (UUID) -> Void
     @Environment(\.displayScale) private var scale
     @GestureState private var start: Overlay? // the overlay as it was when the current gesture began
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            if let image = overlayImage(overlays, size: CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())) {
-                Image(decorative: image, scale: scale).resizable().frame(width: size.width, height: size.height).allowsHitTesting(false)
+            if let playStart {
+                TimelineView(.animation) { context in drawing(time: context.date.timeIntervalSince(playStart)) }
+            } else {
+                drawing(time: nil)
             }
             ForEach(Array(overlays.enumerated()), id: \.element.id) { i, o in
                 let box = overlaySize(o, width: size.width)
@@ -214,6 +245,12 @@ struct OverlayLayer: View {
         .frame(width: size.width, height: size.height, alignment: .topLeading)
     }
 
+    @ViewBuilder private func drawing(time: Double?) -> some View {
+        if let image = overlayImage(overlays, size: CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded()), time: time) {
+            Image(decorative: image, scale: scale).resizable().frame(width: size.width, height: size.height).allowsHitTesting(false)
+        }
+    }
+
     private func gestures(_ id: UUID) -> some Gesture {
         let begin = { (s: inout Overlay?) in if s == nil { s = overlays.first { $0.id == id } } }
         return DragGesture()
@@ -242,6 +279,7 @@ struct OverlayLayer: View {
 /// Edits one overlay: its text, emoji or shape, look, placement and size; Delete removes it.
 struct OverlayEditor: View {
     @Binding var overlay: Overlay
+    var play: () -> Void = {}
     let delete: () -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -294,6 +332,18 @@ struct OverlayEditor: View {
                 }
                 LabeledContent("Size") {
                     Slider(value: $overlay.size, in: 0.02...0.6).accessibilityLabel("Size").accessibilityIdentifier("overlaySize")
+                }
+                HStack {
+                    // Not $overlay.animation: that's Binding's own animation(_:).
+                    Picker("Animation", selection: Binding(get: { overlay.animation }, set: { overlay.animation = $0 })) {
+                        ForEach(Overlay.Animation.allCases.filter { $0 != .typewriter || overlay.kind == .text }, id: \.self) { Text($0.rawValue) }
+                    }
+                    .accessibilityIdentifier("overlayAnimation")
+                    Button("Play", systemImage: "play.fill") { play() }
+                        .buttonStyle(.bordered)
+                        .disabled(overlay.animationLength == 0)
+                        .accessibilityHint("Plays the entrance on the collage preview.")
+                        .accessibilityIdentifier("overlayPlay")
                 }
                 Button("Delete", systemImage: "trash", role: .destructive) { delete() }
                     .accessibilityIdentifier("overlayDelete")
