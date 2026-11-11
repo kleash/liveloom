@@ -296,6 +296,12 @@ final class WalkthroughUITests: XCTestCase {
         shot("claude-sheet")
         app.navigationBars["Claude"].buttons["Done"].tap()
         XCTAssertTrue(el("apiKeyField").waitForNonExistence(timeout: 5))
+        // Design with Claude needs a saved key; without one it is disabled and the hint says how to get one.
+        let designButton = el("designButton")
+        reveal(designButton)
+        XCTAssertFalse(designButton.isEnabled, "Design with Claude should need a saved key")
+        XCTAssertTrue(labeled("label == %@", "Save a Claude API key (sparkles button) to use Auto-arrange and Design with Claude.").exists, "no-key hint missing")
+        shot("design-needs-key")
 
         // 8b. Remove a cell from its editor (the layout closes the gap), then Undo brings it back
         reveal(cell1)

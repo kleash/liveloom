@@ -49,6 +49,12 @@ struct ContentView: View {
     @State private var editingOverlay: UUID?
     @State private var overlayPlay: Date? // when the editor's Play started the entrance animations on the preview
     @State private var proxies: [UUID: URL] = [:] // small upright copies of clips, by item id, for the moving preview
+    @State private var showDesign = false
+    @State private var designing = false // `arranging` is also set, so the same waiting state and locks apply
+    @State private var brief = ""
+    @State private var changeRequest = ""
+    @State private var designNote = "" // Claude's explanation of the design on screen
+    @State private var designs = DesignHistory<(state: DesignState, selection: [PhotosPickerItem], note: String)>()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -123,8 +129,10 @@ struct ContentView: View {
                         }
                         styleControls
                         if arranging {
-                            Text("Claude is arranging your collage").font(.headline).accessibilityIdentifier("arrangingHeadline")
-                            TipLine(statuses: ["Sending \(items.count) previews to Claude…", "Waiting for Claude's layout…"])
+                            Text(designing ? "Claude is designing your story" : "Claude is arranging your collage").font(.headline)
+                                .accessibilityIdentifier("arrangingHeadline")
+                            TipLine(statuses: designing ? ["Sending \(items.count) previews and your brief to Claude…", "Waiting for Claude's design…"]
+                                : ["Sending \(items.count) previews to Claude…", "Waiting for Claude's layout…"])
                         }
                         if free != nil {
                             Toggle("Arrange", systemImage: "hand.draw", isOn: $arrangeOn)
@@ -187,12 +195,19 @@ struct ContentView: View {
             }
             .sheet(isPresented: Binding(get: { editingOverlay != nil }, set: { if !$0 { editingOverlay = nil } })) {
                 if let k = overlays.firstIndex(where: { $0.id == editingOverlay }) {
-                    OverlayEditor(overlay: $overlays[k], play: { overlayPlay = Date() }) {
+                    // An edit by hand makes it the user's, so the next design keeps it.
+                    OverlayEditor(overlay: Binding(get: { overlays[k] }, set: { overlays[k] = $0; overlays[k].byClaude = nil }), play: { overlayPlay = Date() }) {
                         overlays.remove(at: k)
                         editingOverlay = nil
                         selectedOverlay = nil
                     }
                 }
+            }
+            .sheet(isPresented: $showDesign) {
+                DesignSheet(brief: $brief, change: $changeRequest, explanation: designNote, designed: !designs.isEmpty,
+                            generate: { showDesign = false; Task { await design(refine: false) } },
+                            refine: { showDesign = false; Task { await design(refine: true) } },
+                            undo: undoDesign)
             }
             .sheet(isPresented: $showDrafts) { DraftsSheet { draft in Task { await open(draft) } } }
             .sheet(isPresented: $showClaudeSettings, onDismiss: { hasKey = APIKeyStore.load() != nil }) { ClaudeSettings() }
@@ -233,9 +248,12 @@ struct ContentView: View {
         claudeNote = "Removed 1 \(item.video == nil ? "photo" : "clip")."
     }
 
-    /// Replaces the Undo snapshot, deleting the files of items that neither it nor the collage still holds.
+    /// Items that Undo or a design snapshot can still bring back, so their files and proxies stay.
+    private var heldItems: [CollageItem] { (undo?.items ?? []) + designs.entries.flatMap(\.state.items) }
+
+    /// Replaces the Undo snapshot, deleting the files of items that neither it, the collage nor a design snapshot still holds.
     private func setUndo(_ new: (items: [CollageItem], layout: Layout?, selection: [PhotosPickerItem], free: FreeTemplate?)) {
-        let kept = Set((items + new.items).map(\.id))
+        let kept = Set((items + new.items + designs.entries.flatMap(\.state.items)).map(\.id))
         removeFiles((undo?.items ?? []).filter { !kept.contains($0.id) })
         undo = new
     }
@@ -288,7 +306,7 @@ struct ContentView: View {
         status = "Opening draft…"
         do {
             let loaded = try await openDraft(draft)
-            removeFiles(items + (undo?.items ?? []))
+            removeFiles(items + heldItems)
             aspect = draft.aspect
             style = draft.style
             quality = draft.quality
@@ -299,6 +317,8 @@ struct ContentView: View {
             free = draft.template
             category = draft.template?.family.category ?? .grid
             undo = nil
+            designs = DesignHistory()
+            designNote = ""
             claudeNote = ""
             draftID = draft.id
             status = "Draft opened."
@@ -357,7 +377,7 @@ struct ContentView: View {
                 if arranging { ProgressView().accessibilityLabel("Waiting for Claude") }
                 if let undo, !arranging {
                     Button("Undo") {
-                        let back = Set(undo.items.map(\.id))
+                        let back = Set((undo.items + designs.entries.flatMap(\.state.items)).map(\.id))
                         removeFiles(items.filter { !back.contains($0.id) }) // items added since
                         setItems(undo.items, layout: undo.layout)
                         free = undo.free
@@ -369,10 +389,15 @@ struct ContentView: View {
                     .accessibilityIdentifier("autoArrangeUndo")
                 }
             }
+            Button { showDesign = true } label: { Label("Design with Claude", systemImage: "sparkles") }
+                .buttonStyle(.bordered)
+                .disabled(!hasKey || items.count < 2 || arranging || !loading.isEmpty)
+                .accessibilityHint(hasKey ? "Claude designs the layout, looks, captions, title and stickers." : "Save a Claude API key first, with the sparkles button.")
+                .accessibilityIdentifier("designButton")
             if !claudeNote.isEmpty {
                 Text(claudeNote).font(.caption).accessibilityIdentifier("claudeNote")
             } else if !hasKey {
-                Text("Save a Claude API key (sparkles button) to use Auto-arrange.").font(.caption).foregroundStyle(.secondary)
+                Text("Save a Claude API key (sparkles button) to use Auto-arrange and Design with Claude.").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
@@ -397,6 +422,54 @@ struct ContentView: View {
         } catch {
             claudeNote = error.localizedDescription
         }
+    }
+
+    /// Generate (or, with `refine`, Refine) a whole design with Claude and apply it in one step; nothing changes on failure.
+    private func design(refine: Bool) async {
+        guard let key = APIKeyStore.load() else { hasKey = false; return }
+        arranging = true
+        designing = true
+        defer { arranging = false; designing = false }
+        let before = DesignState(items: items, layout: layout, free: free, style: style, overlays: overlays), picks = selection
+        let keepCount = items.count > 12 ? min(12, keep) : nil
+        do {
+            let request = try designRequest(before, aspect: aspect, brief: brief, change: refine ? changeRequest : nil, keep: keepCount, apiKey: key)
+            let d = try await requestDesign(request)
+            let after = try applying(d, to: before, aspect: aspect, keep: keepCount)
+            if let dropped = designs.push((before, picks, designNote)) {
+                let held = Set((items + heldItems).map(\.id))
+                removeFiles(dropped.state.items.filter { !held.contains($0.id) })
+            }
+            show(after)
+            designNote = d.explanation
+            claudeNote = d.explanation
+            if refine { changeRequest = "" }
+        } catch {
+            claudeNote = error.localizedDescription
+        }
+    }
+
+    /// Back to the state before the last design, its picker selection and explanation included.
+    private func undoDesign() {
+        guard let last = designs.pop() else { return }
+        let back = Set((last.state.items + heldItems).map(\.id))
+        removeFiles(items.filter { !back.contains($0.id) }) // items added since
+        show(last.state)
+        selection = last.selection
+        loadedSelection = last.selection
+        designNote = last.note
+        claudeNote = last.note
+    }
+
+    private func show(_ s: DesignState) {
+        withAnimation(reduceMotion ? .easeInOut : .spring(duration: 0.6)) {
+            setItems(s.items, layout: s.layout)
+            free = s.free
+        }
+        style = s.style
+        overlays = s.overlays
+        if !overlays.contains(where: { $0.id == selectedOverlay }) { selectedOverlay = nil }
+        category = s.free?.family.category ?? .grid
     }
 
     private var templateStrip: some View {
@@ -520,7 +593,7 @@ struct ContentView: View {
 
     /// Makes missing proxies one at a time and deletes those of items that are gone (Undo still holds its items).
     private func makeProxies() async {
-        let live = Set((items + (undo?.items ?? [])).map(\.id))
+        let live = Set((items + heldItems).map(\.id))
         for (id, url) in proxies where !live.contains(id) {
             try? FileManager.default.removeItem(at: url)
             proxies[id] = nil
@@ -528,7 +601,7 @@ struct ContentView: View {
         // shortcut: a clip whose proxy fails stays still and is retried on the next change of items; remember failures if that's costly.
         for item in items where proxies[item.id] == nil {
             guard let video = item.video, !Task.isCancelled, let proxy = try? await makeProxy(video) else { continue }
-            if (items + (undo?.items ?? [])).contains(where: { $0.id == item.id }) {
+            if (items + heldItems).contains(where: { $0.id == item.id }) {
                 proxies[item.id] = proxy
             } else {
                 try? FileManager.default.removeItem(at: proxy)
@@ -579,10 +652,12 @@ struct ContentView: View {
             withAnimation(reduceMotion ? .easeInOut : .spring(duration: 0.6)) { setItems(next, layout: nextLayout) }
         } else {
             // shortcut: without asset identifiers (e.g. items opened from a draft) the selection reloads every item and drops its edits.
-            removeFiles(items + (undo?.items ?? []))
+            removeFiles(items + heldItems)
             keep = min(6, loaded.count)
             setItems(loaded, layout: nil)
             undo = nil
+            designs = DesignHistory()
+            designNote = ""
             claudeNote = ""
         }
         loadedSelection = picks
@@ -735,7 +810,7 @@ struct ClaudeSettings: View {
                         }
                     }
                 } footer: {
-                    Text("When you tap Auto-arrange, small previews of the selected photos are sent to Anthropic using your API key. Usage is billed to your Anthropic account.")
+                    Text("When you tap Auto-arrange, Design with Claude or Suggest, small previews of the selected photos, the text you typed and, for Refine, the current design are sent to Anthropic using your API key. Usage is billed to your Anthropic account.")
                 }
                 if !message.isEmpty { Text(message) }
             }
@@ -743,6 +818,53 @@ struct ClaudeSettings: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
         }
+    }
+}
+
+/// Design with Claude: an optional brief and Generate; once a design is on screen, Claude's explanation, a change request
+/// with Refine, and Undo back through the designs.
+struct DesignSheet: View {
+    @Binding var brief: String
+    @Binding var change: String
+    let explanation: String
+    let designed: Bool // a design is on screen, so Refine and Undo apply
+    let generate: () -> Void
+    let refine: () -> Void
+    let undo: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("What's the vibe? e.g. birthday, pastel, playful", text: $brief, axis: .vertical)
+                        .lineLimit(1...3)
+                        .accessibilityIdentifier("designBrief")
+                    Button("Generate", systemImage: "sparkles", action: generate).accessibilityIdentifier("designGenerate")
+                } footer: {
+                    Text("Claude chooses the layout, crops, looks, captions, a title and stickers. Text and stickers you placed yourself stay.")
+                }
+                if designed {
+                    Section("Claude's design") {
+                        if !explanation.isEmpty { Text(explanation).accessibilityIdentifier("designExplanation") }
+                        TextField("Change request, e.g. more pastel, fewer stickers, bigger title", text: $change, axis: .vertical)
+                            .lineLimit(1...3)
+                            .accessibilityIdentifier("designChange")
+                        Button("Refine", systemImage: "wand.and.stars", action: refine)
+                            .disabled(change.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .accessibilityIdentifier("designRefine")
+                        Button("Undo", systemImage: "arrow.uturn.backward", action: undo)
+                            .accessibilityHint("Goes back to before the last design.")
+                            .accessibilityIdentifier("designUndo")
+                    }
+                }
+            }
+            .navigationTitle("Design with Claude")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() }.accessibilityIdentifier("designDone") }
+        }
+        .presentationDetents([.medium, .large])
+        .accessibilityIdentifier("designSheet")
     }
 }
 
