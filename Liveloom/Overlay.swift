@@ -47,6 +47,13 @@ struct Overlay: Codable, Equatable, Identifiable {
         return UIColor(red: CGFloat(v >> 16 & 0xFF) / 255, green: CGFloat(v >> 8 & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
     }
 
+    /// Light colours (relative luminance over a half) read on dark; dark ones on light.
+    var isLight: Bool {
+        var r: CGFloat = 1, g: CGFloat = 1, b: CGFloat = 1
+        uiColor.getRed(&r, green: &g, blue: &b, alpha: nil)
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5
+    }
+
     static func hex(_ color: CGColor) -> String {
         let c = color.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil)?.components ?? [1, 1, 1]
         let rgb = c.count >= 3 ? Array(c.prefix(3)) : [c[0], c[0], c[0]]
@@ -73,11 +80,14 @@ private func overlayContent(_ o: Overlay, width: CGFloat, shown: Int? = nil) -> 
         paragraph.alignment = .center
         paragraph.lineBreakMode = .byTruncatingTail
         var attributes: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph, .foregroundColor: o.uiColor]
-        if o.kind == .text, o.background == .none {
+        // Bare text gets a halo strong enough to read over a busy photo: a dark shadow under light text, a light glow round
+        // dark text, drawn twice (below) so it is dense.
+        let halo = o.kind == .text && o.background == .none
+        if halo {
             let shadow = NSShadow()
-            shadow.shadowColor = UIColor.black.withAlphaComponent(0.6)
-            shadow.shadowBlurRadius = s * 0.12
-            shadow.shadowOffset = CGSize(width: 0, height: s * 0.03)
+            shadow.shadowColor = o.isLight ? UIColor.black.withAlphaComponent(0.8) : UIColor.white.withAlphaComponent(0.9)
+            shadow.shadowBlurRadius = s * 0.15
+            shadow.shadowOffset = o.isLight ? CGSize(width: 0, height: s * 0.03) : .zero
             attributes[.shadow] = shadow
         }
         let string = NSAttributedString(string: text, attributes: attributes)
@@ -93,7 +103,9 @@ private func overlayContent(_ o: Overlay, width: CGFloat, shown: Int? = nil) -> 
                 (o.background == .dark ? UIColor.black.withAlphaComponent(0.6) : UIColor.white.withAlphaComponent(0.85)).setFill()
                 UIBezierPath(roundedRect: rect, cornerRadius: s * 0.3).fill()
             }
-            string.draw(with: CGRect(x: rect.minX + inset, y: rect.minY + inset / 2, width: textSize.width, height: room.height), options: options, context: nil)
+            for _ in 0..<(halo ? 2 : 1) {
+                string.draw(with: CGRect(x: rect.minX + inset, y: rect.minY + inset / 2, width: textSize.width, height: room.height), options: options, context: nil)
+            }
         })
     case .shape:
         guard s >= 1 else { return nil }

@@ -113,6 +113,37 @@ final class OverlayTests: XCTestCase {
         XCTAssertEqual(Overlay(color: "#FF8000").uiColor, UIColor(red: 1, green: 128 / 255, blue: 0, alpha: 1))
     }
 
+    /// Bare text has a dense halo that holds over a busy photo: a dark shadow round light text, a light glow round dark
+    /// text. Over a black-and-white checkerboard the ring round the letters keeps the halo's tone on both colours of square.
+    func testBareTextGetsAShadowOrGlow() throws {
+        let size = CGSize(width: 600, height: 300), format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        for (color, light) in [("#FFFFFF", true), ("#7A4A21", false)] {
+            let o = Overlay(kind: .text, text: "sun, sea & us", color: color, center: CGPoint(x: 0.5, y: 0.5), size: 0.1)
+            XCTAssertEqual(o.isLight, light)
+            let layer = try XCTUnwrap(overlayImage([o], size: size))
+            let composed = UIGraphicsImageRenderer(size: size, format: format).image { ctx in
+                for y in 0..<30 { for x in 0..<60 where (x + y) % 2 == 0 { ctx.fill(CGRect(x: x * 10, y: y * 10, width: 10, height: 10)) } } // black on white
+                ctx.cgContext.translateBy(x: 0, y: size.height) // CGContext.draw is y-up
+                ctx.cgContext.scaleBy(x: 1, y: -1)
+                ctx.cgContext.draw(layer, in: CGRect(origin: .zero, size: size))
+            }.cgImage!
+            let p = pixels(layer), q = pixels(composed)
+            var halo = 0, holds = 0
+            for i in stride(from: 0, to: p.data.count, by: 4) where p.data[i + 3] > 180 { // at least 70% opaque
+                let a = Double(p.data[i + 3]), tone = (Double(p.data[i]) + Double(p.data[i + 1]) + Double(p.data[i + 2])) / 3 / a // un-premultiplied
+                guard light ? tone < 0.25 : tone > 0.9 else { continue } // the halo, not the letters
+                halo += 1
+                let over = (Double(q.data[i]) + Double(q.data[i + 1]) + Double(q.data[i + 2])) / 765
+                if light ? over < 0.35 : over > 0.65 { holds += 1 }
+            }
+            print("halo for \(color): \(halo) px, \(holds) keep their tone over the checkerboard")
+            XCTAssertGreaterThan(halo, 250, "\(color): no dense \(light ? "shadow" : "glow")")
+            XCTAssertGreaterThan(Double(holds), 0.95 * Double(halo), "\(color): the halo washes out over the busy image")
+        }
+        XCTAssertTrue(Overlay(color: "#FFD60A").isLight)
+    }
+
     func testOverlaysSurviveDraftsAndOldDraftsStillOpen() async throws {
         let items = [try stillItem(CIImage(color: .red).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64))),
                      try stillItem(CIImage(color: .blue).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64)))]
