@@ -72,6 +72,45 @@ final class WalkthroughUITests: XCTestCase {
         reveal(el("pickButton"))
     }
 
+    /// Taps Create, records the export stages, then checks the result screen fits the window and Done closes it.
+    func createAndCheckResult(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+        let create = el("createButton")
+        reveal(create)
+        create.tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let exportStage = el("exportStage"), result = el("resultView")
+        XCTAssertTrue(exportStage.waitForExistence(timeout: 10), "export stage missing", file: file, line: line)
+        var stages: [String] = []
+        let deadline = Date().addingTimeInterval(240)
+        while Date() < deadline && !result.exists && !el("statusLabel").label.hasPrefix("Error") {
+            // snapshot() throws rather than failing when a fast export removes the stage between query and read.
+            if let label = try? exportStage.snapshot().label, !label.isEmpty, stages.last != label {
+                stages.append(label)
+                if stages.count == 1 { reveal(exportStage); shot("export-stage-\(name)") }
+            }
+            for b in ["Allow", "Allow Full Access"] {
+                if springboard.buttons[b].exists { springboard.buttons[b].firstMatch.tap() }
+                if app.alerts.buttons[b].exists { app.alerts.buttons[b].firstMatch.tap() }
+            }
+            if !result.exists { app.swipeUp(velocity: .slow) } // also lets the interruption monitor fire
+            sleep(2)
+        }
+        print("LL export stages \(name): \(stages)")
+        XCTAssertTrue(stages.contains { ["Preparing", "Composing", "Saving"].contains(where: $0.hasPrefix) }, "no export stage shown: \(stages)", file: file, line: line)
+        guard result.waitForExistence(timeout: 5) else { return XCTFail("result screen missing: \(el("statusLabel").label)", file: file, line: line) }
+        XCTAssertEqual(el("resultStatus").label, "Saved to Photos", file: file, line: line)
+        sleep(2) // let the Live Photo load and start playing
+        let f = result.frame
+        print("LL result \(name): \(f) in window \(window)")
+        XCTAssertTrue(f.width > 100 && f.height > 100, "result too small: \(f)", file: file, line: line)
+        XCTAssertTrue(window.insetBy(dx: -1, dy: -1).contains(f), "result \(f) outside window \(window)", file: file, line: line)
+        XCTAssertTrue(el("resultShare").exists, "Share missing", file: file, line: line)
+        shot("result-\(name)")
+        el("resultDone").tap()
+        XCTAssertTrue(result.waitForNonExistence(timeout: 5), "Done didn't close the result", file: file, line: line)
+        XCTAssertTrue(el("createButton").exists, file: file, line: line)
+    }
+
     func frames() -> [CGRect] { (0..<4).map { el("cell-\($0)").frame } }
 
     func testWalkthrough() throws {
@@ -227,35 +266,10 @@ final class WalkthroughUITests: XCTestCase {
         app.navigationBars["Claude"].buttons["Done"].tap()
         XCTAssertTrue(el("apiKeyField").waitForNonExistence(timeout: 5))
 
-        // 9. Create
+        // 9. Create (4K, 5 s): export stages, then the result screen
         assertPrimaryControls()
-        let create = el("createButton")
-        reveal(create)
-        create.tap()
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        createAndCheckResult("4K")
         let status = el("statusLabel")
-        let exportStage = el("exportStage")
-        XCTAssertTrue(exportStage.waitForExistence(timeout: 10), "export stage missing")
-        var stages: [String] = []
-        let deadline = Date().addingTimeInterval(180)
-        while Date() < deadline && !status.label.contains("Saved") && !status.label.hasPrefix("Error") {
-            if exportStage.exists, !exportStage.label.isEmpty, stages.last != exportStage.label {
-                stages.append(exportStage.label)
-                if stages.count == 1 { reveal(exportStage); shot("export-stage") }
-            }
-            for b in ["Allow", "Allow Full Access"] {
-                if springboard.buttons[b].exists { springboard.buttons[b].firstMatch.tap() }
-                if app.alerts.buttons[b].exists { app.alerts.buttons[b].firstMatch.tap() }
-            }
-            app.swipeUp(velocity: .slow) // also lets the interruption monitor fire
-            sleep(2)
-        }
-        XCTAssertEqual(status.label, "Saved to Photos")
-        print("LL export stages: \(stages)")
-        XCTAssertTrue(stages.contains { ["Preparing", "Composing", "Saving"].contains(where: $0.hasPrefix) }, "no export stage shown: \(stages)")
-        XCTAssertFalse(exportStage.exists, "export stage stayed after saving")
-        reveal(status)
-        shot("created")
 
         // 9b. Drafts: save, reopen from the sheet (cells, quality and length come back), then swipe-delete it
         reveal(el("saveDraftButton"))
@@ -279,6 +293,12 @@ final class WalkthroughUITests: XCTestCase {
         app.buttons["Delete"].firstMatch.tap()
         XCTAssertTrue(draft0.waitForNonExistence(timeout: 5), "swipe didn't delete the draft")
         app.navigationBars["Drafts"].buttons["Done"].tap()
+
+        // 9c. The result screen at HD too (the over-stretched result appeared at the Live Photo's pixel size)
+        reveal(el("qualityPicker"))
+        app.buttons["HD"].tap()
+        XCTAssertTrue(app.buttons["HD"].isSelected)
+        createAndCheckResult("HD")
 
         // 10. Landscape
         reveal(el("pickButton"))

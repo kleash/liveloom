@@ -20,7 +20,7 @@ struct ContentView: View {
     @State private var showCreator = false
     @State private var progress: Double?
     @State private var status = "Choose 2 to 12 photos, Live Photos or videos (up to 30 with a Claude key)."
-    @State private var result: PHLivePhoto?
+    @State private var savedAs: String? // "Live Photo" or "Video" while the result screen shows `exported`
     @State private var showClaudeSettings = false
     @State private var hasKey = APIKeyStore.load() != nil
     @State private var instruction = ""
@@ -29,7 +29,7 @@ struct ContentView: View {
     @State private var arranging = false
     @State private var claudeNote = ""
     @State private var undo: (items: [CollageItem], layout: Layout?)?
-    @State private var exported: [URL] = [] // the last export's files, kept while its result is shown
+    @State private var exported: [URL] = [] // the last export's files, kept while the result screen shows them
     @State private var visibleHeight: CGFloat = 560
     @State private var quality = ExportQuality.hd
     @State private var length = 3.0
@@ -122,12 +122,6 @@ struct ContentView: View {
                     if loading.isEmpty { // the loading view says it all
                         Text(status).font(.callout).multilineTextAlignment(.center).accessibilityIdentifier("statusLabel")
                     }
-                    if let result {
-                        LivePhotoView(livePhoto: result)
-                            .aspectRatio(aspect.size.width / aspect.size.height, contentMode: .fit)
-                            .frame(maxHeight: min(max(560, visibleHeight * 0.62), visibleHeight - 32))
-                            .accessibilityLabel("Created Live Photo. Press and hold to play.")
-                    }
                 }
                 .padding()
                 .frame(maxWidth: 720)
@@ -141,6 +135,9 @@ struct ContentView: View {
                     .accessibilityIdentifier("draftsButton")
                 Button { showClaudeSettings = true } label: { Label("Claude", systemImage: "sparkles") }
                     .accessibilityIdentifier("claudeSettingsButton")
+            }
+            .fullScreenCover(isPresented: Binding(get: { savedAs != nil }, set: { if !$0 { savedAs = nil } }), onDismiss: removeExported) {
+                ResultView(kind: savedAs ?? "", files: exported, aspect: aspect.size.width / aspect.size.height, status: status)
             }
             .sheet(isPresented: $showDrafts) { DraftsSheet { draft in Task { await open(draft) } } }
             .sheet(isPresented: $showClaudeSettings, onDismiss: { hasKey = APIKeyStore.load() != nil }) { ClaudeSettings() }
@@ -181,6 +178,11 @@ struct ContentView: View {
         }
     }
 
+    private func removeExported() {
+        for url in exported { try? FileManager.default.removeItem(at: url) }
+        exported = []
+    }
+
     private func saveCurrentDraft(_ layout: Layout) {
         do {
             draftID = try saveDraft(id: draftID, items: items, layout: layout, aspect: aspect, style: style, quality: quality, length: length)
@@ -195,7 +197,6 @@ struct ContentView: View {
         do {
             let loaded = try await openDraft(draft)
             removeFiles(items + (undo?.items ?? []))
-            result = nil
             aspect = draft.aspect
             style = draft.style
             quality = draft.quality
@@ -362,7 +363,6 @@ struct ContentView: View {
         defer { if !Task.isCancelled { loading = [] } } // a cancelled load was replaced; the new one owns `loading`
         guard !picks.isEmpty || !items.isEmpty else { return }
         status = "Loading…"
-        result = nil
         let loaded: [CollageItem]
         do {
             loaded = try await loadInOrder(picks.count, load: { try await loadItem(picks[$0]) },
@@ -404,32 +404,27 @@ struct ContentView: View {
     private func export(_ layout: Layout, asVideo: Bool) async {
         progress = 0
         stage = ""
-        result = nil
         status = "Creating…"
         let idle = UIApplication.shared.isIdleTimerDisabled
         UIApplication.shared.isIdleTimerDisabled = true // a long 4K export must not be cut short by auto-lock
         defer { UIApplication.shared.isIdleTimerDisabled = idle }
-        for url in exported { try? FileManager.default.removeItem(at: url) }
-        exported = []
+        removeExported()
         do {
             let out = try await exportLivePhoto(items: items, rects: layout.rects, canvas: quality.canvas(aspect), style: style, length: length) { p, s in
                 Task { @MainActor in if progress != nil { progress = p; stage = s } }
             }
             stage = "Saving to Photos"
-            exported = [out.photo, out.video] // Photos copies them; the result view below still reads them
             if asVideo {
+                try? FileManager.default.removeItem(at: out.photo)
+                exported = [out.video] // Photos copies it; the result screen still reads it
                 _ = try await saveVideo(out.video)
                 status = "Video saved to Photos"
-                for url in exported { try? FileManager.default.removeItem(at: url) }
-                exported = []
             } else {
-                PHLivePhoto.request(withResourceFileURLs: [out.photo, out.video], placeholderImage: nil, targetSize: .zero,
-                                    contentMode: .aspectFit) { live, _ in
-                    Task { @MainActor in if let live { result = live } }
-                }
+                exported = [out.photo, out.video]
                 _ = try await saveLivePhoto(photo: out.photo, video: out.video)
                 status = "Saved to Photos"
             }
+            savedAs = asVideo ? "Video" : "Live Photo"
         } catch {
             status = Task.isCancelled ? "Error: export stopped because Liveloom left the screen. Keep the app open until it finishes."
                 : "Error: \(error.localizedDescription)"
@@ -533,18 +528,34 @@ struct ClaudeSettings: View {
     }
 }
 
+/// Plays the Live Photo in a loop, aspect-fit.
 struct LivePhotoView: UIViewRepresentable {
     let livePhoto: PHLivePhoto
+
+    final class Loop: NSObject, PHLivePhotoViewDelegate {
+        func livePhotoView(_ view: PHLivePhotoView, didEndPlaybackWith playbackStyle: PHLivePhotoViewPlaybackStyle) {
+            view.startPlayback(with: .full)
+        }
+    }
+
+    func makeCoordinator() -> Loop { Loop() }
 
     func makeUIView(context: Context) -> PHLivePhotoView {
         let view = PHLivePhotoView()
         view.contentMode = .scaleAspectFit
+        view.clipsToBounds = true
+        view.delegate = context.coordinator
         return view
     }
 
     func updateUIView(_ view: PHLivePhotoView, context: Context) {
         guard view.livePhoto !== livePhoto else { return }
         view.livePhoto = livePhoto
-        view.startPlayback(with: .hint)
+        view.startPlayback(with: .full)
+    }
+
+    // Without this SwiftUI sizes the view to its intrinsic size, which is the Live Photo's pixel size (1080 or 2160 pt wide).
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: PHLivePhotoView, context: Context) -> CGSize? {
+        proposal.replacingUnspecifiedDimensions()
     }
 }
