@@ -227,6 +227,7 @@ struct ContentView: View {
         .onChange(of: saved) { templates = Layout.templates(count: items.count, saved: saved) }
         // shortcut: a new aspect regenerates the free template, dropping Arrange moves; scale them across if users mind.
         .onChange(of: aspect) { if let f = free, f.aspect != aspect { free = f.regenerated(count: f.cells.count, aspect: aspect) } }
+        .onChange(of: style.titleSpace) { if let f = free, f.space != style.titleSpace { free = f.regenerated(count: f.cells.count, titleSpace: style.titleSpace) } }
         .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
             if let i = editing, i < items.count, let cell = placedCells(collage, in: aspect.size, style: style).first(where: { $0.item == i })?.photo {
                 ItemEditor(item: $items[i], cellAspect: cell.width / cell.height, maxSpan: length, proxy: proxies[items[i].id], instruction: instruction,
@@ -343,6 +344,13 @@ struct ContentView: View {
                     Slider(value: $style.cornerRadius, in: 0...40).accessibilityLabel("Corner radius").accessibilityIdentifier("cornerSlider")
                 }
                 ColorPicker("Background", selection: $style.background, supportsOpacity: false).accessibilityIdentifier("backgroundPicker")
+            }
+            LabeledContent("Title space") {
+                Picker("Title space", selection: $style.titleSpace) {
+                    ForEach(TitleSpace.allCases, id: \.self) { Text($0.rawValue.capitalized) }
+                }
+                .accessibilityHint("Keeps a band at the top or bottom free of photos for a title.")
+                .accessibilityIdentifier("titleSpacePicker")
             }
         }
         .font(.callout)
@@ -508,10 +516,10 @@ struct ContentView: View {
                 ForEach(category.families, id: \.self) { family in
                     let selected = free?.family == family
                     Button {
-                        free = FreeTemplate(family, count: items.count, aspect: aspect)
+                        free = FreeTemplate(family, count: items.count, aspect: aspect, titleSpace: style.titleSpace)
                         arrangeOn = false
                     } label: {
-                        FreeOutline(template: FreeTemplate(family, count: items.count, aspect: aspect))
+                        FreeOutline(template: FreeTemplate(family, count: items.count, aspect: aspect, titleSpace: style.titleSpace))
                             .frame(width: 44 * min(1, aspect.size.width / aspect.size.height), height: 44)
                             .padding(4)
                             .background(selected ? Color.accentColor.opacity(0.3) : .clear, in: .rect(cornerRadius: 6))
@@ -567,7 +575,12 @@ struct ContentView: View {
                         .accessibilityAction(named: "Swap with next cell") { items.swapAt(i, (i + 1) % items.count) }
                         .accessibilityIdentifier("cell-\(i)")
                 }
-                if free == nil { LayoutDividers(layout: Binding(get: { layout }, set: { self.layout = $0 }), size: size) }
+                if free == nil { // the grid lies in what the title space leaves
+                    let ts = style.titleSpace, band = CGSize(width: size.width, height: size.height * (1 - ts.top - ts.bottom))
+                    ZStack(alignment: .topLeading) { LayoutDividers(layout: Binding(get: { layout }, set: { self.layout = $0 }), size: band) }
+                        .frame(width: band.width, height: band.height, alignment: .topLeading)
+                        .offset(y: size.height * ts.top)
+                }
                 OverlayLayer(overlays: $overlays, selected: $selectedOverlay, size: size, playStart: overlayPlay) { editingOverlay = $0 }
                     .task(id: overlayPlay) { // back to the finished state once every entrance is done
                         guard overlayPlay != nil else { return }

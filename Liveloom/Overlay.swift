@@ -33,7 +33,14 @@ struct Overlay: Codable, Equatable, Identifiable {
         }
     }
 
-    static func centerY(_ place: Place) -> CGFloat { [Place.header: 0.12, .middle: 0.5, .footer: 0.88][place]! }
+    /// The centre height for `place`; with title space there, Header and Footer centre in its band.
+    static func centerY(_ place: Place, titleSpace: TitleSpace = .none) -> CGFloat {
+        switch place {
+        case .header: titleSpace.top > 0 ? titleSpace.top / 2 : 0.12
+        case .middle: 0.5
+        case .footer: titleSpace.bottom > 0 ? 1 - titleSpace.bottom / 2 : 0.88
+        }
+    }
 
     var uiColor: UIColor {
         let v = UInt32(color.dropFirst(), radix: 16) ?? 0xFFFFFF

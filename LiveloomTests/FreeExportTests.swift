@@ -200,22 +200,28 @@ final class FreeExportTests: XCTestCase {
 
     func testDraftKeepsTheFreeTemplateAndOldDraftsOpen() async throws {
         let items = [try solid(.red), try solid(.blue), try solid(.green)]
-        var t = FreeTemplate(.hearts, count: 3, aspect: .portrait)
+        var t = FreeTemplate(.hearts, count: 3, aspect: .portrait, titleSpace: .header)
         t.cells[1].rotation = 25
         t.background = ["#123456", "#654321"]
         let layout = Layout.templates(count: 3)[0]
-        let id = try saveDraft(items: items, layout: layout, aspect: .portrait, style: CollageStyle(), quality: .hd, length: 3, template: t)
+        var style = CollageStyle()
+        style.titleSpace = .header
+        let id = try saveDraft(items: items, layout: layout, aspect: .portrait, style: style, quality: .hd, length: 3, template: t)
         defer { deleteDraft(id); removeFiles(items) }
         let draft = try XCTUnwrap(loadDrafts().first { $0.id == id })
         XCTAssertEqual(draft.template, t)
+        XCTAssertEqual(draft.template?.space, .header)
+        XCTAssertEqual(draft.style.titleSpace, .header)
         XCTAssertEqual(draft.layout, layout)
         removeFiles(try await openDraft(draft))
 
         // A draft saved before free templates has no "template" key.
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: try JSONEncoder().encode(draft)) as? [String: Any])
         json["template"] = nil
+        json["titleSpace"] = nil // nor title space
         let old = try JSONDecoder().decode(Draft.self, from: try JSONSerialization.data(withJSONObject: json))
         XCTAssertNil(old.template)
+        XCTAssertEqual(old.style.titleSpace, .none)
         let opened = try await openDraft(old)
         defer { removeFiles(opened) }
         XCTAssertEqual(opened.count, 3)

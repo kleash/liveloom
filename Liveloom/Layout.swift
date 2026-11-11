@@ -13,6 +13,15 @@ enum CanvasAspect: String, CaseIterable, Codable {
     }
 }
 
+/// Bands of plain backdrop kept free of photos for a title, 14% of the canvas height each: the layout (grid or free
+/// template) is laid out in what is left.
+enum TitleSpace: String, CaseIterable, Codable {
+    case none, header, footer, both
+
+    var top: CGFloat { self == .header || self == .both ? 0.14 : 0 }
+    var bottom: CGFloat { self == .footer || self == .both ? 0.14 : 0 }
+}
+
 /// Export resolution: HD is 1080 px wide (H.264), 4K is 2160 px wide (HEVC).
 enum ExportQuality: String, CaseIterable, Codable {
     case hd = "HD", uhd = "4K"

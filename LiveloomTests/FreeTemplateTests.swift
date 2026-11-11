@@ -34,6 +34,91 @@ final class FreeTemplateTests: XCTestCase {
         }
     }
 
+    /// The fraction of the canvas the photos cover (masked shapes, sampled on a grid) and the cells' bounding box as
+    /// fractions of the canvas width and height.
+    private func coverage(_ t: FreeTemplate) -> (photo: Double, width: Double, height: Double) {
+        let size = CGSize(width: 120, height: 120 * t.aspect.size.height / t.aspect.size.width)
+        let placed = placedCells(.free(t), in: size, style: CollageStyle())
+        var hit = 0, total = 0
+        for y in stride(from: 0.5, to: size.height, by: 1) {
+            for x in stride(from: 0.5, to: size.width, by: 1) {
+                let p = CGPoint(x: x, y: y)
+                total += 1
+                if placed.contains(where: { $0.photo.contains(p) && ($0.mask?.contains(p) ?? true) }) { hit += 1 }
+            }
+        }
+        let box = placed.map(\.frame).reduce(CGRect.null) { $0.union($1) }.intersection(CGRect(origin: .zero, size: size))
+        return (Double(hit) / Double(total), box.width / size.width, box.height / size.height)
+    }
+
+    /// Every family uses the canvas: photos as large as the motif allows and the leftover spread as gaps, not margins.
+    /// Thresholds are the measured worst cases less a little. Deliberately sparse: the fixed shapes (circles, hearts,
+    /// honeycomb) and the other scrapbook/shape families with 2 or 3 items, which can't span both directions; film and
+    /// photo-booth strips, which stay strips with backdrop round them.
+    func testFamiliesFillTheCanvas() {
+        let minimum: [FreeTemplate.Family: Double] = [.circles: 0.24, .hearts: 0.2, .arches: 0.48, .honeycomb: 0.3, .blobs: 0.28,
+                                                      .polaroidScatter: 0.34, .polaroidStack: 0.45, .diagonalBands: 0.9, .slantedGrid: 0.9,
+                                                      .waveSplit: 0.9, .filmStrip: 0.4, .photoBooth: 0.37]
+        for family in FreeTemplate.Family.allCases {
+            var perPhoto: [Int: Double] = [:] // the smallest photo share over the aspects
+            for aspect in CanvasAspect.allCases {
+                for n in 2...12 {
+                    let c = coverage(FreeTemplate(family, count: n, aspect: aspect)), name = "\(family.rawValue) n=\(n) \(aspect.rawValue): \(c)"
+                    perPhoto[n] = min(perPhoto[n] ?? 1, c.photo / Double(n))
+                    XCTAssertGreaterThanOrEqual(c.photo, minimum[family]!, name)
+                    XCTAssertGreaterThanOrEqual(max(c.width, c.height), 0.85, name)
+                    if n >= 4 { XCTAssertGreaterThanOrEqual(min(c.width, c.height), family.category == .film ? 0.7 : 0.85, name) }
+                    if n == 8 && aspect == .story { XCTAssertGreaterThanOrEqual(min(c.width, c.height), 0.88, name) }
+                }
+            }
+            // The catalogue's counts: up to largePhotosUpTo every photo keeps about 7% of the canvas, one more and it doesn't.
+            let k = family.largePhotosUpTo
+            for n in 2...k { XCTAssertGreaterThanOrEqual(perPhoto[n]!, 0.065, "\(family) n=\(n) photos too small for largePhotosUpTo \(k)") }
+            if k < 12 { XCTAssertLessThan(perPhoto[k + 1]!, 0.075, "\(family): largePhotosUpTo \(k) could be higher") }
+        }
+        // The reported case: 8 arches on 9:16 now span the canvas.
+        let arches = coverage(FreeTemplate(.arches, count: 8, aspect: .story))
+        XCTAssertGreaterThan(arches.photo, 0.65, "\(arches)")
+        XCTAssertGreaterThan(arches.width, 0.88, "\(arches)")
+    }
+
+    /// Title space: grid and free layouts are generated in what the bands leave, so they shrink and a header text sits
+    /// on backdrop.
+    func testTitleSpaceShrinksTheLayoutBelowTheHeader() {
+        let canvas = CanvasAspect.story.size
+        var style = CollageStyle()
+        let rects = Layout.templates(count: 6)[0].rects
+        let area = { (cells: [PlacedCell]) in cells.reduce(0) { $0 + $1.photo.width * $1.photo.height } }
+        let full = placedCells(.grid(rects), in: canvas, style: style)
+        style.titleSpace = .header
+        let grid = placedCells(.grid(rects), in: canvas, style: style)
+        XCTAssertLessThan(area(grid), area(full) * 0.9)
+        let title = Overlay(kind: .text, text: "Phu Quoc with family", background: .light, center: CGPoint(x: 0.5, y: Overlay.centerY(.header, titleSpace: .header)),
+                            size: 0.1, rotation: -4)
+        let box = overlaySize(title, width: canvas.width)
+        let text = CGRect(x: canvas.width / 2 - box.width / 2, y: title.center.y * canvas.height - box.height / 2, width: box.width, height: box.height)
+        XCTAssertTrue(grid.allSatisfy { !$0.frame.intersects(text) }, "grid under the title")
+        for family in FreeTemplate.Family.allCases {
+            for space in [TitleSpace.header, .footer, .both] {
+                let t = FreeTemplate(family, count: 8, aspect: .story, titleSpace: space)
+                XCTAssertEqual(t.space, space)
+                let placed = placedCells(.free(t), in: canvas, style: CollageStyle())
+                XCTAssertLessThan(area(placed), area(placedCells(.free(FreeTemplate(family, count: 8, aspect: .story)), in: canvas, style: CollageStyle())))
+                for p in placed {
+                    let b = rotatedBounds(p)
+                    XCTAssertGreaterThanOrEqual(b.minY, space.top * canvas.height - 1, "\(family) \(space) cell \(p.item) in the header")
+                    XCTAssertLessThanOrEqual(b.maxY, (1 - space.bottom) * canvas.height + 1, "\(family) \(space) cell \(p.item) in the footer")
+                    if space != .footer { XCTAssertFalse(b.intersects(text), "\(family) cell \(p.item) under the title") }
+                }
+            }
+        }
+        // Regenerating keeps the title space unless told otherwise; none stores nothing, so older templates compare equal.
+        let t = FreeTemplate(.arches, count: 5, aspect: .square, titleSpace: .footer)
+        XCTAssertEqual(t.regenerated(count: 6).space, .footer)
+        XCTAssertEqual(t.regenerated(count: 5, titleSpace: TitleSpace.none), FreeTemplate(.arches, count: 5, aspect: .square, background: t.background))
+        XCTAssertNil(FreeTemplate(.arches, count: 5, aspect: .square).titleSpace)
+    }
+
     func testCategoriesCoverEveryFamily() {
         XCTAssertEqual(TemplateCategory.grid.families, [])
         XCTAssertEqual(Set(TemplateCategory.allCases.flatMap(\.families)), Set(FreeTemplate.Family.allCases))

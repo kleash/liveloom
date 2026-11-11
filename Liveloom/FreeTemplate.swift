@@ -30,22 +30,32 @@ struct FreeTemplate: Codable, Equatable {
     var aspect: CanvasAspect // the canvas it was generated for
     var cells: [Cell]
     var background: [String] // one sRGB hex colour, or two for a top-to-bottom gradient
+    var titleSpace: TitleSpace? // the bands it was generated to leave free; nil is none (and older drafts)
 
-    /// `family` laid out for `n` cells on `aspect`; deterministic (a fixed seeded sequence stands in for randomness).
-    init(_ family: Family, count n: Int, aspect: CanvasAspect, background: [String]? = nil) {
+    /// `family` laid out for `n` cells on `aspect`, inside what `titleSpace` leaves; deterministic (a fixed seeded
+    /// sequence stands in for randomness).
+    init(_ family: Family, count n: Int, aspect: CanvasAspect, background: [String]? = nil, titleSpace: TitleSpace = .none) {
         self.family = family
         self.aspect = aspect
         self.background = background ?? family.background
-        cells = family.cells(n, aspect.size.width / aspect.size.height)
+        self.titleSpace = titleSpace == .none ? nil : titleSpace
+        let top = titleSpace.top, k = 1 - top - titleSpace.bottom
+        cells = family.cells(n, aspect.size.width / aspect.size.height / k).map { c in
+            var c = c
+            c.frame = CGRect(x: c.frame.minX, y: top + c.frame.minY * k, width: c.frame.width, height: c.frame.height * k)
+            return c
+        }
     }
 
     init(family: Family, aspect: CanvasAspect, cells: [Cell], background: [String]) {
         (self.family, self.aspect, self.cells, self.background) = (family, aspect, cells, background)
     }
 
-    /// The same family for `n` cells (add/remove photos) or another canvas, keeping the background.
-    func regenerated(count n: Int, aspect: CanvasAspect? = nil) -> FreeTemplate {
-        FreeTemplate(family, count: n, aspect: aspect ?? self.aspect, background: background)
+    var space: TitleSpace { titleSpace ?? .none }
+
+    /// The same family for `n` cells (add/remove photos), another canvas or other title space, keeping the background.
+    func regenerated(count n: Int, aspect: CanvasAspect? = nil, titleSpace: TitleSpace? = nil) -> FreeTemplate {
+        FreeTemplate(family, count: n, aspect: aspect ?? self.aspect, background: background, titleSpace: titleSpace ?? space)
     }
 
     var backdrop: Backdrop {
@@ -102,6 +112,19 @@ extension FreeTemplate.Family {
         }
     }
 
+    /// The largest item count at which every photo still covers at least 7% of the canvas (a 14-cell grid's share), on
+    /// every canvas aspect; measured, and checked by FreeTemplateTests. Design with Claude is told to prefer a grid past it.
+    var largePhotosUpTo: Int {
+        switch self {
+        case .hearts: 3
+        case .circles, .honeycomb, .blobs: 5
+        case .polaroidScatter, .photoBooth: 6
+        case .filmStrip: 7
+        case .arches, .polaroidStack: 9
+        case .diagonalBands, .slantedGrid, .waveSplit: 12
+        }
+    }
+
     /// Cells for `n` items on a canvas of aspect `a` (width / height).
     fileprivate func cells(_ n: Int, _ a: CGFloat) -> [FreeTemplate.Cell] {
         let h = 1 / a // the canvas is 1 wide and h tall in "width units", so squares stay square
@@ -113,31 +136,33 @@ extension FreeTemplate.Family {
             let r = CGRect(x: b.midX - w / 2 + dx, y: b.midY - ht / 2 + dy, width: w, height: ht)
             return Cell(frame: CGRect(x: r.minX, y: r.minY * a, width: r.width, height: r.height * a), rotation: rotation, shape: shape, z: z, decoration: d)
         }
+        // Staggered rows where they give boxes as large as plain rows do, plain rows where those are larger.
+        func larger(_ a: [CGRect], _ b: [CGRect]) -> [CGRect] { b[0].width * b[0].height > a[0].width * a[0].height * 1.0001 ? b : a }
         let out: [Cell]
         switch self {
         case .circles:
-            out = pack(n, height: h, boxAspect: 1, stagger: true, rowStep: 0.88).enumerated().map { i, b in
+            out = larger(pack(n, height: h, boxAspect: 1...1, stagger: true, rowStep: 0.88), pack(n, height: h, boxAspect: 1...1)).enumerated().map { i, b in
                 cell(b, 0.84 + 0.12 * seeded(i, 1), dx: (seeded(i, 2) - 0.5) * 0.06 * b.width, dy: (seeded(i, 3) - 0.5) * 0.06 * b.width, .circle)
             }
         case .hearts:
-            out = pack(n, height: h, boxAspect: 1).enumerated().map { i, b in
+            out = pack(n, height: h, boxAspect: 1...1).enumerated().map { i, b in
                 cell(b, 0.92, .heart, rotation: (i % 2 == 0 ? -1 : 1) * Double(4 + 6 * seeded(i, 4)))
             }
         case .arches:
-            out = pack(n, height: h, boxAspect: 0.75).map { cell($0, 0.9, .arch) }
+            out = pack(n, height: h, boxAspect: 0.5...1.1).map { cell($0, 0.94, .arch) }
         case .honeycomb:
-            out = pack(n, height: h, boxAspect: sqrt(3) / 2, stagger: true, rowStep: 0.75).map { cell($0, 0.95, .hexagon) }
+            out = pack(n, height: h, boxAspect: sqrt(3) / 2...sqrt(3) / 2, stagger: true, rowStep: 0.75).map { cell($0, 0.95, .hexagon) }
         case .blobs:
-            out = pack(n, height: h, boxAspect: 1, stagger: true, rowStep: 0.9).enumerated().map { i, b in
+            out = larger(pack(n, height: h, boxAspect: 0.7...1.4, stagger: true, rowStep: 0.9), pack(n, height: h, boxAspect: 0.7...1.4)).enumerated().map { i, b in
                 cell(b, 0.86 + 0.1 * seeded(i, 5), .blob, rotation: Double((seeded(i, 6) - 0.5) * 50))
             }
         case .polaroidScatter:
-            out = pack(n, height: h, boxAspect: 0.82, margin: 0.07).enumerated().map { i, b in
+            out = pack(n, height: h, boxAspect: 0.7...1, margin: 0.07).enumerated().map { i, b in
                 cell(b, 1.12, dx: (seeded(i, 7) - 0.5) * 0.12 * b.width, dy: (seeded(i, 8) - 0.5) * 0.12 * b.height,
                      rotation: Double((seeded(i, 9) - 0.5) * 20), z: Int(seeded(i, 10) * 1000), .polaroid)
             }
         case .polaroidStack:
-            out = pack(n, height: h, boxAspect: 1, margin: 0.08).enumerated().map { i, b in
+            out = pack(n, height: h, boxAspect: 0.85...1.2, margin: 0.08).enumerated().map { i, b in
                 cell(b, n <= 4 ? 1.22 : 1.14, dx: (seeded(i, 11) - 0.5) * 0.08 * b.width, dy: (seeded(i, 12) - 0.5) * 0.08 * b.height,
                      rotation: (i % 2 == 0 ? -1 : 1) * Double(3 + 5 * seeded(i, 13)), z: i, .tape)
             }
@@ -161,12 +186,15 @@ private func seeded(_ i: Int, _ salt: Int) -> CGFloat {
     return CGFloat(z >> 11) / CGFloat(1 << 53)
 }
 
-/// `n` boxes of aspect `boxAspect` (width / height) in centred rows on a canvas 1 wide and `height` tall (width units),
-/// as large as fits inside `margin`, choosing the column count that gives the largest boxes. With `stagger`, every other
-/// row holds one box fewer and sits half a box across (a honeycomb), starting with whichever row fills the last one,
-/// and rows are `rowStep` box heights apart.
-private func pack(_ n: Int, height: CGFloat, boxAspect: CGFloat, stagger: Bool = false, rowStep: CGFloat = 1, margin: CGFloat = 0.05) -> [CGRect] {
-    var best: (size: CGFloat, full: Bool, c: Int, phase: Int, counts: [Int])?
+/// `n` boxes in rows on a canvas 1 wide and `height` tall (width units), inside `margin`: the column count and box
+/// aspect (width / height, within `boxAspect`) that give the largest boxes. Space the aspect range leaves over goes into
+/// even gaps between columns and between rows, not round the outside. With `stagger`, every other row holds one box
+/// fewer and sits half a column across (a honeycomb), starting with whichever row fills the last one, and rows are
+/// `rowStep` box heights apart (plus any leftover gap).
+private func pack(_ n: Int, height: CGFloat, boxAspect: ClosedRange<CGFloat>, stagger: Bool = false, rowStep: CGFloat = 1,
+                  margin: CGFloat = 0.03) -> [CGRect] {
+    let w = 1 - 2 * margin, h = height - 2 * margin
+    var best: (area: CGFloat, full: Bool, c: Int, phase: Int, counts: [Int], bw: CGFloat, bh: CGFloat)?
     for c in 1...n {
         let st = stagger && c > 1
         for phase in st ? [0, 1] : [0] {
@@ -176,43 +204,60 @@ private func pack(_ n: Int, height: CGFloat, boxAspect: CGFloat, stagger: Bool =
                 counts.append(min(cap, left))
                 left -= counts.last!
             }
-            let step = st ? rowStep : 1, full = counts.last == cap
-            let boxH = min((1 - 2 * margin) / (CGFloat(c) * boxAspect), (height - 2 * margin) / (1 + CGFloat(counts.count - 1) * step))
-            if best == nil || boxH > best!.size + 1e-9 || (boxH > best!.size - 1e-9 && full && !best!.full) { best = (boxH, full, c, phase, counts) }
+            let full = counts.last == cap
+            var bw = w / CGFloat(c), bh = h / (1 + CGFloat(counts.count - 1) * (st ? rowStep : 1))
+            bw = min(bw, bh * boxAspect.upperBound)
+            bh = min(bh, bw / boxAspect.lowerBound)
+            let area = bw * bh
+            if best == nil || area > best!.area * (1 + 1e-6) || (area > best!.area * (1 - 1e-6) && full && !best!.full) {
+                best = (area, full, c, phase, counts, bw, bh)
+            }
         }
     }
-    let (bh, _, c, phase, counts) = best!
-    let st = stagger && c > 1, step = st ? rowStep : 1, bw = bh * boxAspect
-    let y0 = (height - bh * (1 + CGFloat(counts.count - 1) * step)) / 2, x0 = (1 - CGFloat(c) * bw) / 2
+    let (_, _, c, phase, counts, bw, bh) = best!
+    let st = stagger && c > 1, rows = counts.count
+    let gapX = c > 1 ? (w - CGFloat(c) * bw) / CGFloat(c - 1) : 0, pitchX = bw + gapX
+    let used = bh * (1 + CGFloat(rows - 1) * (st ? rowStep : 1))
+    let pitchY = bh * (st ? rowStep : 1) + (rows > 1 ? (h - used) / CGFloat(rows - 1) : 0)
+    let x0 = margin + (c > 1 ? 0 : (w - bw) / 2), y0 = margin + (rows > 1 ? 0 : (h - bh) / 2)
     var out: [CGRect] = []
     for (k, count) in counts.enumerated() {
         // Staggered rows keep their slot grid (so neighbouring rows interlock); a short last row is centred within it.
         let odd = st && (k + phase) % 2 == 1, slots = odd ? c - 1 : c
         let shift = st ? (odd ? 0.5 : 0) + CGFloat((slots - count) / 2) : CGFloat(slots - count) / 2
         for j in 0..<count {
-            out.append(CGRect(x: x0 + (shift + CGFloat(j)) * bw, y: y0 + CGFloat(k) * step * bh, width: bw, height: bh))
+            out.append(CGRect(x: x0 + (shift + CGFloat(j)) * pitchX, y: y0 + CGFloat(k) * pitchY, width: bw, height: bh))
         }
     }
     return out
 }
 
-/// Film or photo-booth strips: up to 4 frames per strip on a tall canvas (3 on a wider one), at most 3 strips side by
-/// side, centred. Boxes in width units.
+/// Film or photo-booth strips side by side (up to 4): the strip count that gives the most picture area, each frame's
+/// width / height kept where the picture inside its decoration stays between about 1:2 and 8:5 (film) or 2:3 and 7:5
+/// (booth). Film runs the full height where the frames allow; booth strips keep a band of backdrop above and below.
+/// Leftover width goes into the gaps between strips. Boxes in width units.
 private func strips(_ n: Int, _ h: CGFloat, film: Bool) -> [(box: CGRect, film: Bool)] {
-    let perStrip = h > 1.4 ? 4 : 3, columns = min(3, (n + perStrip - 1) / perStrip)
-    let counts = (0..<columns).map { n / columns + ($0 < n % columns ? 1 : 0) }
-    let gap: CGFloat = 0.06
+    let ratio: ClosedRange<CGFloat> = film ? 0.7...1.9 : 0.7...1.34, margin: CGFloat = 0.05, minGap: CGFloat = 0.04
+    let ends: CGFloat = film ? 0 : 0.08
+    let photo = { (w: CGFloat, fh: CGFloat) in film ? 0.68 * w * (fh - 0.1 * w) : 0.88 * w * (fh - 0.12 * w) } // see decorationInsets
+    var best: (area: CGFloat, counts: [Int], widths: [CGFloat], heights: [CGFloat])?
+    for columns in 1...min(4, n) {
+        let counts = (0..<columns).map { n / columns + ($0 < n % columns ? 1 : 0) }
+        let maxWidth = (1 - 2 * margin - CGFloat(columns - 1) * minGap) / CGFloat(columns)
+        let tall = film ? counts.map { h / CGFloat($0) } : Array(repeating: (h - 2 * ends) / CGFloat(counts.max()!), count: columns)
+        let widths = tall.map { min($0 * ratio.upperBound, maxWidth) }
+        let heights = zip(tall, widths).map { min($0, $1 / ratio.lowerBound) }
+        let area = zip(counts, zip(widths, heights)).reduce(0) { $0 + CGFloat($1.0) * photo($1.1.0, $1.1.1) }
+        if best == nil || area > best!.area * (1 + 1e-6) { best = (area, counts, widths, heights) }
+    }
+    let (_, counts, widths, heights) = best!
+    let total = widths.reduce(0, +), gap = counts.count > 1 ? (1 - 2 * margin - total) / CGFloat(counts.count - 1) : 0
+    var x = counts.count > 1 ? margin : (1 - total) / 2
     var out: [(CGRect, Bool)] = []
-    // Frame width from the frame height, so each picture is about 5:4 (film) or 10:9 (booth) inside its decoration.
-    let ratio: CGFloat = film ? 1.25 / 0.805 : 1.1 / 1.012
-    let maxWidth = (0.9 - CGFloat(columns - 1) * gap) / CGFloat(columns)
-    let frameH = film ? counts.map { h / CGFloat($0) } : Array(repeating: min((h - 0.16) / CGFloat(counts.max()!), maxWidth / ratio), count: columns)
-    let widths = frameH.map { min($0 * ratio, maxWidth) }
-    var x = (1 - widths.reduce(0, +) - CGFloat(columns - 1) * gap) / 2
     for (col, count) in counts.enumerated() {
-        let fh = frameH[col], stack = fh * CGFloat(count)
-        // Film runs the full height; booth strips are centred, every other one a little lower.
-        let y0 = film ? 0 : (h - stack) / 2 + (col % 2 == 0 ? -1 : 1) * min(0.03, (h - stack) / 2 - 0.02)
+        let fh = heights[col], stack = fh * CGFloat(count)
+        // Strips are centred; booth strips every other one a little lower.
+        let y0 = (h - stack) / 2 + (film ? 0 : (col % 2 == 0 ? -1 : 1) * min(0.03, max(0, (h - stack) / 2 - 0.02)))
         for k in 0..<count { out.append((CGRect(x: x, y: y0 + CGFloat(k) * fh, width: widths[col], height: fh), film)) }
         x += widths[col] + gap
     }
@@ -371,9 +416,10 @@ struct PlacedCell: Equatable {
 func placedCells(_ layout: CollageLayout, in size: CGSize, style: CollageStyle) -> [PlacedCell] {
     switch layout {
     case .grid(let rects):
-        let gap = style.gap(size.width), radius = style.radius(size.width)
+        let gap = style.gap(size.width), radius = style.radius(size.width), ts = style.titleSpace
+        let band = CGSize(width: size.width, height: size.height * (1 - ts.top - ts.bottom)) // what the title space leaves
         return rects.enumerated().map { k, r in
-            let f = cellFrame(r, in: size, gap: gap), rad = min(radius, f.width / 2, f.height / 2)
+            let f = cellFrame(r, in: band, gap: gap).offsetBy(dx: 0, dy: size.height * ts.top), rad = min(radius, f.width / 2, f.height / 2)
             return PlacedCell(item: k, frame: f, photo: f, mask: rad > 0 ? CGPath(roundedRect: f, cornerWidth: rad, cornerHeight: rad, transform: nil) : nil,
                               rotation: 0, decoration: .none)
         }
@@ -406,10 +452,9 @@ extension FreeTemplate.Shape {
     /// Width / height the shape keeps inside its frame; nil stretches with the frame.
     var aspect: CGFloat? {
         switch self {
-        case .circle, .heart, .blob: 1
-        case .arch: 0.75
+        case .circle, .heart: 1
         case .hexagon: sqrt(3) / 2
-        case .rect, .polygon: nil
+        case .rect, .polygon, .arch, .blob: nil // arches and blobs take their frame's proportions
         }
     }
 }
