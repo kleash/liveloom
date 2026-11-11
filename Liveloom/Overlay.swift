@@ -22,6 +22,7 @@ struct Overlay: Codable, Equatable, Identifiable {
     var size: CGFloat = 0.08 // text and emoji: font size; shapes: width; as a fraction of the canvas width
     var rotation: Double = 0 // degrees, clockwise
     var animation = Animation.none
+    var byClaude: Bool? // placed by Design with Claude and not edited since (the next design replaces it); nil in older drafts
 
     /// Seconds the entrance takes: 0.6, or for typewriter 0.06 per character up to 1.2.
     var animationLength: Double {
@@ -272,6 +273,7 @@ struct OverlayLayer: View {
     private func update(_ id: UUID, _ change: (inout Overlay, Overlay) -> Void) {
         guard let k = overlays.firstIndex(where: { $0.id == id }) else { return }
         change(&overlays[k], start ?? overlays[k])
+        overlays[k].byClaude = nil // moved by hand, so the next design keeps it
         selected = id
     }
 }

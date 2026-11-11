@@ -74,16 +74,19 @@ well exposed, with a clear subject; varied (no near-duplicates of each other); a
 /// The Messages API request for arranging `items` on a canvas of `aspect`.
 /// With `keep`, Claude chooses that many of the items and arranges only those.
 func arrangeRequest(items: [CollageItem], aspect: CanvasAspect, instruction: String, keep: Int? = nil, apiKey: String) throws -> URLRequest {
-    var content: [[String: Any]] = []
-    for (i, item) in items.enumerated() {
-        let kind = item.video == nil ? "photo" : item.isLivePhoto ? "live photo" : "video"
-        content.append(["type": "text", "text": String(format: "Item %d (%@, %.2f:1):", i, kind, item.shown.size.width / item.shown.size.height)])
-        content.append(imageBlock(item))
-    }
+    var content = itemBlocks(items)
     let note = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
     let choose = keep.map { " Choose the best \($0) of these \(items.count) items and arrange only those." } ?? ""
     content.append(["type": "text", "text": "Canvas \(aspect.rawValue)." + choose + (note.isEmpty ? "" : " \(note)")])
     return try messagesRequest(system: arrangementSystemPrompt, content: content, schema: arrangementSchema, apiKey: apiKey)
+}
+
+/// A numbered text label ("Item 0 (photo, 1.33:1):") and a preview image per item.
+private func itemBlocks(_ items: [CollageItem]) -> [[String: Any]] {
+    items.enumerated().flatMap { i, item in
+        let kind = item.video == nil ? "photo" : item.isLivePhoto ? "live photo" : "video"
+        return [["type": "text", "text": String(format: "Item %d (%@, %.2f:1):", i, kind, item.shown.size.width / item.shown.size.height)], imageBlock(item)]
+    }
 }
 
 /// What the cell shows (the trim-start frame, with the item's edits) as a JPEG of at most 512 px.
@@ -173,16 +176,20 @@ func requestCaptions(_ request: URLRequest, session: URLSession = .shared) async
     return Array(usable.prefix(3))
 }
 
+/// Without `keep`, `order` must use each of `count` items exactly once; with it, exactly `keep` distinct ones.
+private func checkOrder(_ order: [Int], count: Int, keep: Int?) throws {
+    if let keep {
+        guard order.count == keep, Set(order).count == keep, order.allSatisfy((0..<count).contains)
+        else { throw CollageError("Claude didn't choose exactly \(keep) different photos") }
+    } else {
+        guard order.sorted() == Array(0..<count) else { throw CollageError("Claude's layout didn't use each photo exactly once") }
+    }
+}
+
 /// Validates `a` against `items` and returns the chosen items, reordered and cropped, with their layout; throws
 /// (changing nothing) if invalid. Without `keep` every item must be used exactly once; with it, exactly `keep` distinct ones.
 func applying(_ a: Arrangement, to items: [CollageItem], keep: Int? = nil) throws -> (items: [CollageItem], layout: Layout) {
-    let order = a.bands.flatMap { $0.cells.map(\.item) }
-    if let keep {
-        guard order.count == keep, Set(order).count == keep, order.allSatisfy(items.indices.contains)
-        else { throw CollageError("Claude didn't choose exactly \(keep) different photos") }
-    } else {
-        guard order.sorted() == Array(items.indices) else { throw CollageError("Claude's layout didn't use each photo exactly once") }
-    }
+    try checkOrder(a.bands.flatMap { $0.cells.map(\.item) }, count: items.count, keep: keep)
     guard !a.bands.isEmpty, a.bands.allSatisfy({ !$0.cells.isEmpty }),
           a.bands.allSatisfy({ $0.weight > 0 && $0.weight.isFinite && $0.cells.allSatisfy { $0.weight > 0 && $0.weight.isFinite } })
     else { throw CollageError("Claude's layout had an empty band or a non-positive size") }
@@ -200,4 +207,398 @@ func applying(_ a: Arrangement, to items: [CollageItem], keep: Int? = nil) throw
         Layout.Band(weight: weight, cells: Layout.clamped(band.cells.map { CGFloat($0.weight) }))
     })
     return (arranged, layout)
+}
+
+// MARK: Design with Claude
+
+/// What a design sets, as ContentView holds it: the items in cell order, the grid (kept for the item count while a free
+/// template shows), the free template, the style and the overlays. Also what each step of design Undo restores.
+struct DesignState {
+    var items: [CollageItem]
+    var layout: Layout?
+    var free: FreeTemplate?
+    var style: CollageStyle
+    var overlays: [Overlay]
+}
+
+/// Claude's design, exactly as designSchema shapes it; the current collage is described back to Claude the same way.
+struct Design: Codable, Equatable {
+    struct Cell: Codable, Equatable { var weight: Double }
+    struct Band: Codable, Equatable { var weight: Double; var cells: [Cell] }
+    struct Grid: Codable, Equatable { var axis: String; var bands: [Band] }
+    struct Item: Codable, Equatable {
+        var item: Int
+        var zoom, offsetX, offsetY: Double
+        var filter: String
+        var brightness, contrast, saturation: Double
+        var quarterTurns: Int
+        var flipped: Bool
+        var captionText, captionPosition, captionSize, captionLook: String
+    }
+    struct Layer: Codable, Equatable {
+        var kind, text, font, colorHex, background, place: String
+        var x, y, size, rotation: Double
+        var animation, shape: String
+    }
+    var layoutKind: String
+    var grid: Grid
+    var family: String
+    var items: [Item]
+    var overlays: [Layer]
+    var backgroundHex, gradientHex: String
+    var spacing, corners: Double
+    var explanation: String
+}
+
+/// A filter's short name ("Mono" for CIPhotoEffectMono), "" for none.
+private func filterName(_ filter: String?) -> String { filter.map { String($0.dropFirst("CIPhotoEffect".count)) } ?? "" }
+
+private let designSchema: [String: Any] = {
+    let number = ["type": "number"], string = ["type": "string"]
+    func names(_ values: [String]) -> [String: Any] { ["type": "string", "enum": values] }
+    let cell = object(["weight": number])
+    let band = object(["weight": number, "cells": ["type": "array", "items": cell]])
+    let grid = object(["axis": names(["rows", "columns"]), "bands": ["type": "array", "items": band]])
+    let item = object([
+        "item": ["type": "integer"], "zoom": number, "offsetX": number, "offsetY": number,
+        "filter": names([""] + photoEffects.map(filterName)), "brightness": number, "contrast": number, "saturation": number,
+        "quarterTurns": ["type": "integer"], "flipped": ["type": "boolean"], "captionText": string,
+        "captionPosition": names(Caption.Position.allCases.map(\.rawValue)), "captionSize": names(Caption.Size.allCases.map(\.rawValue)),
+        "captionLook": names(Caption.Look.allCases.map(\.rawValue)),
+    ])
+    let layer = object([
+        "kind": names(["text", "emoji", "shape"]), "text": string, "font": names([""] + Overlay.Font.allCases.map(\.rawValue)),
+        "colorHex": string, "background": names([""] + Overlay.Background.allCases.map(\.rawValue)),
+        "place": names([""] + Overlay.Place.allCases.map(\.rawValue)), "x": number, "y": number, "size": number, "rotation": number,
+        "animation": names(Overlay.Animation.allCases.map(\.rawValue)), "shape": names([""] + Overlay.Shape.allCases.map(\.rawValue)),
+    ])
+    return object([
+        "layoutKind": names(["grid", "free"]), "grid": grid, "family": names([""] + FreeTemplate.Family.allCases.map(\.rawValue)),
+        "items": ["type": "array", "items": item], "overlays": ["type": "array", "items": layer],
+        "backgroundHex": string, "gradientHex": string, "spacing": number, "corners": number, "explanation": string,
+    ])
+}()
+
+// One line per name the app supports; each switch is exhaustive, so a new case can't be left out of the prompt.
+private extension FreeTemplate.Family {
+    var looks: String {
+        switch self {
+        case .circles: "round photos in staggered rows, sizes slightly varied. Suits 2 to 7 items."
+        case .hearts: "heart-shaped photos, each tilted a little, alternating left and right. Suits 2 to 6 items."
+        case .arches: "portrait windows with a rounded top, in rows. Suits 2 to 8 items."
+        case .honeycomb: "interlocking hexagons. Suits 3 to 12 items."
+        case .blobs: "soft organic blob shapes, tilted, in staggered rows. Suits 2 to 7 items."
+        case .polaroidScatter: "white polaroid frames with a thick bottom edge and a shadow, tilted and overlapping like prints on a table. Suits 2 to 8 items."
+        case .polaroidStack: "square prints with a thin white border, a tape strip on top and a shadow, alternately tilted and overlapping. Suits 2 to 6 items."
+        case .diagonalBands: "full-bleed bands cut by parallel lines about 10 degrees off horizontal; past 6 items, two columns in a chevron. Suits 2 to 8 items."
+        case .slantedGrid: "full-bleed rows split by zig-zag slanted lines. Suits 4 to 12 items."
+        case .waveSplit: "full-bleed rows divided by gentle wave lines; past 5 items, two columns. Suits 2 to 8 items."
+        case .filmStrip: "black film frames with sprocket holes, in full-height strips (up to 3 strips side by side). Suits 3 to 12 items."
+        case .photoBooth: "white photo-booth strips, up to 3 side by side. Suits 3 to 12 items."
+        }
+    }
+}
+
+private func describe(_ font: Overlay.Font) -> String {
+    switch font {
+    case .rounded: "bold rounded sans serif, friendly"
+    case .serif: "semibold serif, editorial"
+    case .condensed: "heavy condensed sans serif, poster-like"
+    case .marker: "handwritten marker"
+    }
+}
+
+private func describe(_ background: Overlay.Background) -> String {
+    switch background {
+    case .none: "no box; the text gets a soft shadow"
+    case .dark: "a dark translucent rounded bar behind the text"
+    case .light: "a light translucent rounded bar behind the text"
+    }
+}
+
+private func describe(_ shape: Overlay.Shape) -> String {
+    switch shape {
+    case .heart: "a filled heart"
+    case .star: "a five-pointed star"
+    case .arrow: "a block arrow pointing right (rotate it to aim)"
+    case .bubble: "a speech bubble (an empty shape; put text over it as a separate overlay)"
+    case .sparkle: "a four-pointed twinkle"
+    case .tape: "a strip of washi tape, slightly see-through, about three times as wide as tall"
+    }
+}
+
+private func describe(_ animation: Overlay.Animation) -> String {
+    switch animation {
+    case .none: "appears at once"
+    case .fade: "fades in"
+    case .slideUp: "fades in while sliding up a little"
+    case .pop: "grows from nothing with a small bounce"
+    case .typewriter: "text only: types itself out letter by letter"
+    }
+}
+
+private func describe(_ look: Caption.Look) -> String {
+    switch look {
+    case .shadow: "white text with a soft shadow"
+    case .darkBar: "white text on a dark translucent bar"
+    case .lightBar: "black text on a light translucent bar"
+    }
+}
+
+private func describeFilter(_ name: String) -> String {
+    switch name {
+    case "Mono": "black and white, even"
+    case "Noir": "black and white, high contrast"
+    case "Chrome": "punchy, saturated colour"
+    case "Fade": "soft, faded colour"
+    case "Instant": "warm instant-camera colour"
+    case "Transfer": "warm vintage colour"
+    default: "a photo effect"
+    }
+}
+
+private let designSystemPrompt: String = {
+    func list<T>(_ values: [T], _ line: (T) -> String) -> String { values.map { "- " + line($0) }.joined(separator: "\n") }
+    let places = Overlay.Place.allCases.map { "\"\($0.rawValue)\" (\(Int(Overlay.centerY($0) * 100))% down)" }.joined(separator: ", ")
+    return """
+    You design short animated photo stories, collages in the style of social media stories, for the Liveloom app. You \
+    receive numbered items (photos, videos and live photos; a video is shown by one frame), the canvas aspect ratio and \
+    the user's brief, and you return one complete design as JSON. The app does all the drawing and animating from your \
+    instructions; anything outside the ranges below is clamped, and unknown names fall back to defaults.
+
+    What a trendy story means here: one clear focal photo that gets the most room or the most prominent place; a \
+    cohesive palette taken from the photos themselves, so the background, text and sticker colours pick up their tones; \
+    one short title; a few restrained stickers that support the photos rather than cover them; entrance animations that \
+    suit a short loop (the story lasts 3 to 30 seconds and repeats). Prefer legible contrast between text and what is \
+    behind it, keep text and stickers clear of faces where you can tell, and let the photos stay the main thing.
+
+    Layout. "layoutKind" is "grid" or "free".
+
+    Grid ("layoutKind": "grid"; set "family" to ""). "grid.axis" is "rows" or "columns". With "rows", the bands are \
+    stacked top to bottom and each band's cells sit left to right. With "columns", the bands sit left to right and each \
+    band's cells are stacked top to bottom. Every "weight" is a relative size (a positive number): a band's weight sets \
+    its share of the canvas along the axis, and a cell's weight sets its share of its band. Keep every cell at least a \
+    tenth of the canvas side. Use 1 to 4 bands and 1 to 4 cells per band, with exactly one cell per item you use. \
+    "spacing" is the gap between cells and "corners" the cells' corner radius, both in points on a canvas 390 points \
+    wide: spacing 0 to 24, corners 0 to 40. "backgroundHex" shows in the gaps; a grid has no gradient, so set \
+    "gradientHex" to "".
+
+    Free template ("layoutKind": "free"; set "grid" to {"axis": "rows", "bands": []} and spacing and corners to 0). Name \
+    one family in "family"; the app generates its cells for the number of items. Cells come in reading order (rows top \
+    to bottom, left to right), except the film strip, the photo booth and diagonal bands with more than 6 items, which \
+    go column by column. "backgroundHex" is the backdrop colour and "gradientHex" an optional second colour for a top \
+    to bottom gradient ("" for a solid backdrop). The families:
+    \(list(FreeTemplate.Family.allCases) { "\($0.rawValue): \($0.looks) Default backdrop \($0.background.joined(separator: " to "))." })
+
+    Items. "items" has one entry per cell, in cell order (a grid band by band, then cell by cell within each band; a \
+    free template in the order above). "item" is the item's number. Every item number from 0 to n-1 must appear exactly \
+    once, unless you are asked to choose the best K items: then use exactly K different items and leave the rest out. \
+    Best means sharp, well exposed, with a clear subject; varied (no near-duplicates of each other); and shapes that fit \
+    the canvas together.
+    Crop: each item is first scaled to fill its cell completely (centred), then "zoom" enlarges it further (1 = no \
+    extra zoom, at most 4). "offsetX" and "offsetY" move the visible window within the enlarged item, each from -1 to 1: \
+    0 is centred; offsetX -1 shows the item's left edge and +1 its right edge; offsetY -1 shows its top edge and +1 its \
+    bottom edge. Use zoom 1 and offsets 0 unless the subject would otherwise be cut off or lost. Put portrait items in \
+    tall cells and landscape items in wide cells where you can.
+    "filter" is "" for none, or one of:
+    \(list(photoEffects.map(filterName)) { "\($0): \(describeFilter($0))" })
+    Colour: "brightness" from -0.5 to 0.5 (0 leaves it unchanged), "contrast" from 0.5 to 1.5 (1 unchanged), \
+    "saturation" from 0 to 2 (1 unchanged, 0 is black and white). Use small adjustments that help the photos sit \
+    together, or leave 0, 1 and 1.
+    "quarterTurns" turns the item clockwise by that many quarter turns (0 to 3) and "flipped" mirrors it left to right; \
+    leave 0 and false unless an item is clearly sideways.
+    Caption: optional text on the item's own cell. "captionText" is at most 6 words, "" for none. "captionPosition": \
+    \(Caption.Position.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")). "captionSize": \
+    \(Caption.Size.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")) (small, medium, large, relative to the \
+    cell). "captionLook":
+    \(list(Caption.Look.allCases) { "\($0.rawValue): \(describe($0))" })
+    Use captions sparingly; the title belongs in an overlay.
+
+    Overlays. "overlays" is drawn over the whole collage, in order (later ones on top), at most 8. "kind" is "text", \
+    "emoji" or "shape".
+    - text: "text" is at most 8 words, on up to 3 lines (separated by \\n); "colorHex" is the text colour; "font" and \
+    "background" as below.
+    - emoji: "text" is a single emoji, as a sticker.
+    - shape: a drawn sticker; "shape" as below and "colorHex" its fill.
+    Fonts:
+    \(list(Overlay.Font.allCases) { "\($0.rawValue): \(describe($0))" })
+    Text backgrounds:
+    \(list(Overlay.Background.allCases) { "\($0.rawValue): \(describe($0))" })
+    Shapes:
+    \(list(Overlay.Shape.allCases) { "\($0.rawValue): \(describe($0))" })
+    Placement: "place" \(places) centres the overlay across the canvas at that height; with "place" "" its centre is \
+    "x", "y" in the unit canvas (0 to 1 each, from the top-left corner). "size" is a fraction of the canvas width from \
+    0.02 to 0.6: the font size for text and emoji (a title is typically 0.07 to 0.12, an emoji sticker 0.08 to 0.18) \
+    and the width for shapes (typically 0.1 to 0.3). "rotation" is in degrees clockwise, -180 to 180; a tilt of a few \
+    degrees looks hand-placed. "animation" is how it enters at the start of the story:
+    \(list(Overlay.Animation.allCases) { "\($0.rawValue): \(describe($0))" })
+    All entrances start together at the beginning of the story and take under a second.
+
+    Colours are "#RRGGBB" hex. Fill every field of every object; a field that doesn't apply carries "" or 0 (for \
+    example "shape" "" on a text overlay, "font" "" on a shape, "family" "" on a grid).
+
+    Rules: use every item number exactly once (or exactly K when choosing the best K); at most 8 overlays; captions at \
+    most 6 words; title and other overlay texts at most 8 words; no hashtags; emoji stickers are welcome; keep text \
+    clear of faces where you can tell; prefer legible contrast.
+
+    Follow the user's brief. With a change request you also get the current design (which includes any changes the \
+    user made by hand): change what it asks and keep the rest. Overlays the user placed by hand are kept by the app \
+    as they are; leave room for them and don't repeat them.
+
+    Put one or two plain sentences for the user in "explanation": the focal photo, the palette and the mood you chose.
+    """
+}()
+
+private func jsonText<T: Encodable>(_ value: T) throws -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    return String(decoding: try encoder.encode(value), as: UTF8.self)
+}
+
+/// The Messages API request for a whole design of `state`'s items on `aspect`. With `change`, it is a Refine: the
+/// current design (with the user's hand edits) and the change request go along. With `keep`, Claude uses only that many.
+func designRequest(_ state: DesignState, aspect: CanvasAspect, brief: String, change: String? = nil, keep: Int? = nil, apiKey: String) throws -> URLRequest {
+    let text = { (s: String) -> [String: Any] in ["type": "text", "text": s] }
+    var content = itemBlocks(state.items)
+    let choose = keep.map { " Choose the best \($0) of these \(state.items.count) items and design with only those." } ?? ""
+    content.append(text("Canvas \(aspect.rawValue)." + choose))
+    let note = brief.trimmingCharacters(in: .whitespacesAndNewlines)
+    content.append(text(note.isEmpty ? "Brief: none given; choose what suits the photos." : "Brief: \(note)"))
+    let byHand = state.overlays.filter { $0.byClaude != true }
+    if !byHand.isEmpty {
+        content.append(text("Overlays the user placed by hand (kept as they are): " + (try jsonText(byHand.map(layer)))))
+    }
+    if let change {
+        content.append(text("Current design (JSON): " + (try jsonText(design(of: state)))))
+        content.append(text("Change request: " + change.trimmingCharacters(in: .whitespacesAndNewlines)))
+    }
+    return try messagesRequest(system: designSystemPrompt, content: content, schema: designSchema, apiKey: apiKey)
+}
+
+/// Sends the request and decodes Claude's design; errors are user-facing and never contain the key.
+func requestDesign(_ request: URLRequest, session: URLSession = .shared) async throws -> Design {
+    try await answer(request, session: session)
+}
+
+private func layer(_ o: Overlay) -> Design.Layer {
+    Design.Layer(kind: o.kind.rawValue, text: o.text, font: o.font.rawValue, colorHex: o.color, background: o.background.rawValue, place: "",
+                 x: o.center.x, y: o.center.y, size: o.size, rotation: o.rotation, animation: o.animation.rawValue, shape: o.shape.rawValue)
+}
+
+/// `state` described as a design: what Refine sends, and what applying reproduces. Only Claude's own overlays are listed
+/// (applying keeps the user's anyway).
+func design(of state: DesignState, explanation: String = "") -> Design {
+    let free = state.free.flatMap { $0.cells.count == state.items.count ? $0 : nil } // as ContentView's `collage` draws it
+    let grid = free == nil ? state.layout.map { l in
+        Design.Grid(axis: l.bandsAreRows ? "rows" : "columns", bands: l.bands.map { b in Design.Band(weight: b.weight, cells: b.cells.map { Design.Cell(weight: $0) }) })
+    } : nil
+    return Design(
+        layoutKind: free == nil ? "grid" : "free", grid: grid ?? Design.Grid(axis: "rows", bands: []), family: free?.family.rawValue ?? "",
+        items: state.items.enumerated().map { k, item in
+            Design.Item(item: k, zoom: item.zoom, offsetX: item.offset.x, offsetY: item.offset.y, filter: filterName(item.filter),
+                        brightness: item.brightness, contrast: item.contrast, saturation: item.saturation, quarterTurns: item.quarterTurns,
+                        flipped: item.flipped, captionText: item.caption.text, captionPosition: item.caption.position.rawValue,
+                        captionSize: item.caption.size.rawValue, captionLook: item.caption.look.rawValue)
+        },
+        overlays: state.overlays.filter { $0.byClaude == true }.map(layer),
+        backgroundHex: free?.background.first ?? Overlay.hex(state.style.background),
+        gradientHex: free.flatMap { $0.background.count > 1 ? $0.background[1] : nil } ?? "",
+        spacing: state.style.spacing, corners: state.style.cornerRadius, explanation: explanation)
+}
+
+private func clamp(_ v: Double, _ range: ClosedRange<Double>, _ fallback: Double) -> Double {
+    v.isFinite ? min(max(v, range.lowerBound), range.upperBound) : fallback
+}
+
+/// "#RRGGBB" (upper case) for a six-digit hex colour with or without "#"; nil otherwise.
+private func safeHex(_ s: String) -> String? {
+    let t = s.trimmingCharacters(in: .whitespaces).uppercased(), digits = t.hasPrefix("#") ? String(t.dropFirst()) : t
+    return digits.count == 6 && digits.allSatisfy(\.isHexDigit) ? "#" + digits : nil
+}
+
+/// `s` trimmed and cut to its first `words` words (then joined by spaces), and to at most `lines` lines.
+private func limited(_ s: String, words: Int, lines: Int) -> String {
+    let t = s.trimmingCharacters(in: .whitespacesAndNewlines), w = t.split(whereSeparator: \.isWhitespace)
+    if w.count > words { return w.prefix(words).joined(separator: " ") }
+    return t.split(separator: "\n", omittingEmptySubsequences: false).prefix(lines).joined(separator: "\n")
+}
+
+/// `state` after design `d`, made with the app's own types so the preview, exports and drafts need nothing new. Throws,
+/// changing nothing, on a structural problem (item numbers, layout kind, family, grid shape); everything else is made
+/// safe: numbers clamped, unknown names defaulted, long text cut, overlays past 8 dropped, bad colours defaulted. The
+/// user's own overlays are kept on top of Claude's new ones; Claude's earlier ones are replaced.
+func applying(_ d: Design, to state: DesignState, aspect: CanvasAspect, keep: Int? = nil) throws -> DesignState {
+    try checkOrder(d.items.map(\.item), count: state.items.count, keep: keep)
+    let n = d.items.count
+    var out = state
+    switch d.layoutKind {
+    case "grid":
+        let bands = d.grid.bands
+        guard !bands.isEmpty, bands.allSatisfy({ !$0.cells.isEmpty }) else { throw CollageError("Claude's grid had no cells or an empty band") }
+        guard bands.count <= 4, bands.allSatisfy({ $0.cells.count <= 4 }) else { throw CollageError("Claude's layout had more than 4 bands or 4 cells in a band") }
+        guard bands.reduce(0, { $0 + $1.cells.count }) == n else { throw CollageError("Claude's grid didn't have one cell per photo") }
+        let weight = { (w: Double) in CGFloat(w > 0 && w.isFinite ? w : 1) }
+        out.layout = Layout(bandsAreRows: d.grid.axis != "columns", bands: zip(bands, Layout.clamped(bands.map { weight($0.weight) })).map { band, w in
+            Layout.Band(weight: w, cells: Layout.clamped(band.cells.map { weight($0.weight) }))
+        })
+        out.free = nil
+        out.style.background = cgColor(hex: safeHex(d.backgroundHex) ?? "#000000")
+        out.style.spacing = clamp(d.spacing, 0...24, 2)
+        out.style.cornerRadius = clamp(d.corners, 0...40, 0)
+    case "free":
+        guard let family = FreeTemplate.Family(rawValue: d.family) else { throw CollageError("Claude chose a template the app doesn't have") }
+        // The same family keeps its cells, so cells the user moved with Arrange stay where they are.
+        var t = state.free.flatMap { $0.family == family && $0.cells.count == n && $0.aspect == aspect ? $0 : nil } ?? FreeTemplate(family, count: n, aspect: aspect)
+        t.background = [safeHex(d.backgroundHex) ?? family.background[0]] + (safeHex(d.gradientHex).map { [$0] } ?? [])
+        out.free = t
+        if state.layout?.cellCount != n { out.layout = Layout.templates(count: n).first }
+    default:
+        throw CollageError("Claude's design had no usable layout")
+    }
+
+    out.items = d.items.map { c in
+        var item = state.items[c.item]
+        item.zoom = clamp(c.zoom, 1...4, 1)
+        item.offset = CGPoint(x: clamp(c.offsetX, -1...1, 0), y: clamp(c.offsetY, -1...1, 0))
+        item.filter = photoEffects.first { filterName($0) == c.filter }
+        item.brightness = clamp(c.brightness, -0.5...0.5, 0)
+        item.contrast = clamp(c.contrast, 0.5...1.5, 1)
+        item.saturation = clamp(c.saturation, 0...2, 1)
+        item.quarterTurns = min(max(c.quarterTurns, 0), 3)
+        item.flipped = c.flipped
+        item.caption = Caption(text: limited(c.captionText, words: 6, lines: 2), position: Caption.Position(rawValue: c.captionPosition) ?? .bottom,
+                               size: Caption.Size(rawValue: c.captionSize) ?? .medium, look: Caption.Look(rawValue: c.captionLook) ?? .shadow)
+        item.refreshPreview()
+        return item
+    }
+
+    let designed = d.overlays.compactMap { l -> Overlay? in
+        let kind = Overlay.Kind(rawValue: l.kind) ?? .text
+        let text = kind == .emoji ? lastEmoji(l.text) ?? "" : kind == .text ? limited(l.text, words: 8, lines: 3) : ""
+        guard kind == .shape || !text.isEmpty else { return nil } // nothing to draw
+        let animation = Overlay.Animation(rawValue: l.animation) ?? .none
+        return Overlay(kind: kind, text: text, font: Overlay.Font(rawValue: l.font) ?? .rounded, shape: Overlay.Shape(rawValue: l.shape) ?? .heart,
+                       color: safeHex(l.colorHex) ?? "#FFFFFF", background: Overlay.Background(rawValue: l.background) ?? .none,
+                       center: Overlay.Place(rawValue: l.place).map { CGPoint(x: 0.5, y: Overlay.centerY($0)) }
+                           ?? CGPoint(x: clamp(l.x, 0...1, 0.5), y: clamp(l.y, 0...1, 0.5)),
+                       size: clamp(l.size, 0.02...0.6, 0.08), rotation: l.rotation.isFinite ? remainder(l.rotation, 360) : 0,
+                       animation: animation == .typewriter && kind != .text ? .none : animation, byClaude: true)
+    }
+    out.overlays = Array(designed.prefix(8)) + state.overlays.filter { $0.byClaude != true }
+    return out
+}
+
+/// Design Undo's stack: the state before each design, oldest first; past `limit` the oldest is dropped.
+struct DesignHistory<Entry> {
+    private(set) var entries: [Entry] = []
+    var limit = 10
+    var isEmpty: Bool { entries.isEmpty }
+
+    /// Adds `entry` and returns the oldest one if it no longer fits.
+    mutating func push(_ entry: Entry) -> Entry? {
+        entries.append(entry)
+        return entries.count > limit ? entries.removeFirst() : nil
+    }
+
+    mutating func pop() -> Entry? { entries.popLast() }
 }
