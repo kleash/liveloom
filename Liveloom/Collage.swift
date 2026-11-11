@@ -135,7 +135,10 @@ func cellLook(_ media: CIImage, _ item: CollageItem, cell: CGRect? = nil) -> CII
 
 /// Text on one cell, drawn by captionImage for the preview and every export alike.
 struct Caption: Codable, Equatable {
-    enum Position: String, Codable, CaseIterable { case top = "Top", middle = "Middle", bottom = "Bottom" }
+    enum Position: String, Codable, CaseIterable {
+        case top = "Top", middle = "Middle", bottom = "Bottom"
+        var point: CGPoint { CGPoint(x: 0.5, y: self == .top ? 0 : self == .middle ? 0.5 : 1) }
+    }
     enum Size: String, Codable, CaseIterable { case small = "S", medium = "M", large = "L" }
     enum Look: String, Codable, CaseIterable { case shadow = "Shadow", darkBar = "Dark bar", lightBar = "Light bar" }
     var text = ""
@@ -144,6 +147,10 @@ struct Caption: Codable, Equatable {
     var look = Look.shadow
     var font: Overlay.Font? // nil (and older drafts): semibold system text
     var color: String? // sRGB hex; nil (and older drafts): white, or black on the light bar
+    var center: CGPoint? // where it was dragged: its centre in the unit cell (top-left origin); nil is `position`'s preset
+
+    /// The centre asked for; the bar is then kept inside the cell's padding, so y 0 hugs the top and 1 the bottom.
+    var point: CGPoint { center ?? position.point }
 
     /// The text colour as drawn.
     var hex: String { color ?? (look == .lightBar ? "#000000" : "#FFFFFF") }
@@ -175,15 +182,19 @@ private func captionLayout(_ caption: Caption, size: CGSize) -> (string: NSAttri
     let measured = string.boundingRect(with: room, options: captionDrawing, context: nil)
     let textSize = CGSize(width: ceil(min(measured.width, room.width)), height: ceil(min(measured.height, room.height)))
     let box = CGSize(width: textSize.width + 2 * inset, height: textSize.height + inset)
-    let y = switch caption.position {
-    case .top: pad
-    case .middle: (size.height - box.height) / 2
-    case .bottom: size.height - pad - box.height
-    }
-    return (string, CGRect(x: (size.width - box.width) / 2, y: y, width: box.width, height: box.height), inset, textSize, room.height, font)
+    let p = caption.point
+    let x = min(max(p.x * size.width - box.width / 2, pad), size.width - pad - box.width)
+    let y = max(min(p.y * size.height - box.height / 2, size.height - pad - box.height), pad)
+    return (string, CGRect(x: x, y: y, width: box.width, height: box.height), inset, textSize, room.height, font)
 }
 
 private let captionDrawing: NSStringDrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
+
+/// The caption's centre after a drag of `t` points in a cell of `size` that began with its bar at `box`: in the unit
+/// cell, clamped to it (the drawing then keeps the bar inside the padding).
+func draggedCaption(from box: CGRect, by t: CGSize, in size: CGSize) -> CGPoint {
+    CGPoint(x: min(max((box.midX + t.width) / size.width, 0), 1), y: min(max((box.midY + t.height) / size.height, 0), 1))
+}
 
 /// The caption's bar in a cell of `size` (top-left origin): where a tap or drag picks it up in the preview.
 func captionBox(_ caption: Caption, size: CGSize) -> CGRect? { captionLayout(caption, size: size)?.box }

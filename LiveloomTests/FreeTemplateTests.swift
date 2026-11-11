@@ -226,4 +226,23 @@ final class FreeTemplateTests: XCTestCase {
         XCTAssertEqual(story.aspect, .story)
         XCTAssertEqual(story.cells, FreeTemplate(.honeycomb, count: 5, aspect: .story).cells)
     }
+
+    /// Adjust mode's frame handles: the move handle keeps half the cell on the canvas; the corner handle scales the cell
+    /// about its centre by the corner's distance and turns it by the corner's angle.
+    func testFrameHandlesMoveResizeAndTurn() {
+        let canvas = CGSize(width: 400, height: 400)
+        let cell = FreeTemplate.Cell(frame: CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5))
+        XCTAssertEqual(cell.moved(by: CGSize(width: 40, height: -20), canvas: canvas).frame.origin, CGPoint(x: 0.35, y: 0.2))
+        XCTAssertEqual(cell.moved(by: CGSize(width: 4000, height: -4000), canvas: canvas).frame.origin, CGPoint(x: 0.75, y: -0.25))
+        // The corner is 100, 100 from the centre: out to 150, 150 is 1.5x; to -100, 100 is a quarter turn clockwise.
+        let bigger = cell.resized(cornerBy: CGSize(width: 50, height: 50), canvas: canvas)
+        XCTAssertEqual(bigger.frame.width, 0.75, accuracy: 1e-9)
+        XCTAssertEqual(bigger.frame.midX, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(bigger.rotation, 0, accuracy: 1e-9)
+        let turned = cell.resized(cornerBy: CGSize(width: -200, height: 0), canvas: canvas)
+        XCTAssertEqual(turned.rotation, 90, accuracy: 1e-9)
+        XCTAssertEqual(turned.frame.width, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(cell.resized(cornerBy: CGSize(width: -99, height: -99), canvas: canvas).frame.width, 0.08, accuracy: 1e-9, "smallest")
+        XCTAssertEqual(cell.resized(cornerBy: CGSize(width: 900, height: 900), canvas: canvas).frame.width, 1.5, accuracy: 1e-9, "largest")
+    }
 }

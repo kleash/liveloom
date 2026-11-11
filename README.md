@@ -14,7 +14,9 @@ or a still photo.
   up to 4 bands of up to 4 cells).
 - Free templates beyond the grid, by category: Shapes (circles, hearts, arches, honeycomb, blobs), Scrapbook (tilted
   polaroids, taped prints), Splits (diagonal bands, slanted grid, waves) and Film (film strip, photo booth), each
-  generated for the number of items, over a solid or gradient background; Arrange moves, resizes and rotates cells.
+  generated for the number of items, over a solid or gradient background.
+- Adjust mode on the preview: drag a photo to move it in its cell, pinch to zoom it, drag a caption anywhere in its
+  cell; in a free template, tap a cell for handles that move it (top-left) and resize and turn it (bottom-right).
 - Long-press and drag to swap two cells, or Swap in a cell's editor and tap the other cell; Replace in the editor
   puts another photo or video from Photos in that cell (same place, size and caption). Undo reverts either.
 - Remove an item from its editor (Undo brings it back), or add and drop items in the picker ("Add or Change Photos"):

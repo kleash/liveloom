@@ -252,3 +252,14 @@ func fillFrame(media: CGSize, cell: CGRect, zoom: CGFloat, offset: CGPoint) -> C
     let cx = cell.midX - min(max(offset.x, -1), 1) * ox, cy = cell.midY - min(max(offset.y, -1), 1) * oy
     return CGRect(x: cx - w / 2, y: cy - h / 2, width: w, height: h)
 }
+
+/// The crop offset after a drag of `t` points across a cell of `cell` points showing `media` at `zoom`, from `start`:
+/// the picture follows the finger, each axis clamped to -1...1, and 0 on an axis with nothing to pan (see fillFrame).
+func pannedOffset(_ start: CGPoint, by t: CGSize, media: CGSize, cell: CGSize, zoom: CGFloat) -> CGPoint {
+    let f = fillFrame(media: media, cell: CGRect(origin: .zero, size: cell), zoom: zoom, offset: .zero)
+    let ox = (f.width - cell.width) / 2, oy = (f.height - cell.height) / 2 // the offset's unit: the overflow per side
+    return CGPoint(x: ox > 0 ? min(max(start.x - t.width / ox, -1), 1) : 0, y: oy > 0 ? min(max(start.y - t.height / oy, -1), 1) : 0)
+}
+
+/// The crop zoom after a pinch by `scale` from `start`, within 1...4.
+func pinchedZoom(_ start: CGFloat, by scale: CGFloat) -> CGFloat { min(max(start * scale, 1), 4) }

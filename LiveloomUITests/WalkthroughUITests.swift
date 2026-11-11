@@ -220,6 +220,28 @@ final class WalkthroughUITests: XCTestCase {
         XCTAssertTrue(swapped, "long-press drag didn't swap cell-0 and cell-1")
         shot("swap-after")
 
+        // 5b. Swap 1 and 3 from the editor's Swap button, then Undo; Replace is there too
+        let cell2 = el("cell-2")
+        let pics = { [cell0, cell2].map { $0.screenshot().pngRepresentation } }
+        let before5b = pics()
+        cell0.tap()
+        XCTAssertTrue(el("swapButton").waitForExistence(timeout: 5), "Swap missing from the editor")
+        XCTAssertTrue(el("replaceButton").exists, "Replace missing from the editor")
+        el("swapButton").tap()
+        XCTAssertTrue(el("swapBanner").waitForExistence(timeout: 5), "Swap didn't ask for the other cell")
+        shot("swap-pick")
+        reveal(cell2)
+        cell2.tap()
+        XCTAssertTrue(el("swapBanner").waitForNonExistence(timeout: 5), "the swap banner stayed")
+        sleep(1)
+        XCTAssertNotEqual(pics(), before5b, "Swap didn't exchange cells 1 and 3")
+        let undo5b = el("autoArrangeUndo")
+        reveal(undo5b)
+        undo5b.tap()
+        reveal(cell2)
+        sleep(1)
+        XCTAssertEqual(pics(), before5b, "Undo didn't swap cells 1 and 3 back")
+
         // 6. Editor
         cell0.tap()
         let done = el("editorDone")
@@ -269,6 +291,24 @@ final class WalkthroughUITests: XCTestCase {
             XCTAssertTrue(el("textPanel").waitForNonExistence(timeout: 5))
         } else { XCTFail("caption field missing"); done.tap() }
 
+        // 6b. Adjust: pinch and drag a photo on the preview change its crop; the page doesn't scroll meanwhile
+        let adjust = el("adjustToggle")
+        reveal(adjust)
+        adjust.tap()
+        XCTAssertTrue(adjust.isSelected, "Adjust didn't turn on")
+        let cropBefore = cell1.value as? String ?? ""
+        cell1.pinch(withScale: 2, velocity: 1)
+        let zoomed = cell1.value as? String ?? ""
+        XCTAssertNotEqual(zoomed, cropBefore, "pinch in Adjust didn't zoom: \(zoomed)")
+        let grab1 = cell1.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+        grab1.press(forDuration: 0.1, thenDragTo: grab1.withOffset(CGVector(dx: 40, dy: 30)))
+        let panned = cell1.value as? String ?? ""
+        print("LL adjust crop: \(cropBefore) -> \(zoomed) -> \(panned)")
+        XCTAssertNotEqual(panned, zoomed, "drag in Adjust didn't move the crop")
+        shot("adjusted")
+        adjust.tap()
+        XCTAssertFalse(adjust.isSelected, "Adjust stayed on")
+
         // 7. Style sliders and aspect
         for id in ["spacingSlider", "cornerSlider"] {
             let s = el(id)
@@ -277,6 +317,25 @@ final class WalkthroughUITests: XCTestCase {
             s.adjust(toNormalizedSliderPosition: 0.8)
             XCTAssertNotEqual(s.value as? String, v, "\(id) didn't move")
         }
+        // Title space with an adjustable height: the grid follows the slider
+        let titleSpace = el("titleSpacePicker")
+        reveal(titleSpace)
+        titleSpace.tap()
+        XCTAssertTrue(app.buttons["Header"].firstMatch.waitForExistence(timeout: 5), "title space choices missing")
+        app.buttons["Header"].firstMatch.tap()
+        let spaceSize = el("titleSpaceSize")
+        XCTAssertTrue(spaceSize.waitForExistence(timeout: 5), "title space size missing")
+        reveal(cell0)
+        let headerFrames = frames()
+        reveal(spaceSize)
+        spaceSize.adjust(toNormalizedSliderPosition: 0.9)
+        reveal(cell0)
+        XCTAssertNotEqual(frames(), headerFrames, "title space size didn't move the cells")
+        shot("title-space-size")
+        reveal(titleSpace)
+        titleSpace.tap()
+        app.buttons["None"].firstMatch.tap()
+        XCTAssertTrue(spaceSize.waitForNonExistence(timeout: 5), "size stays without title space")
         let aspect = el("aspectPicker")
         reveal(aspect)
         let previewBefore = cell0.frame.union(el("cell-3").frame)

@@ -249,4 +249,23 @@ final class LayoutTests: XCTestCase {
         XCTAssertNil(out[1].filter)
         XCTAssertEqual(out[1].brightness, 0)
     }
+
+    /// Adjust mode's crop gestures: the photo follows the finger in the editor's offset units, clamped; zoom stays 1...4.
+    func testPreviewPanAndPinchClampLikeTheEditor() {
+        let media = CGSize(width: 400, height: 300), cell = CGSize(width: 100, height: 100) // 133 x 100 at zoom 1: 16.7 pt spare per side
+        let p = pannedOffset(.zero, by: CGSize(width: -8, height: 30), media: media, cell: cell, zoom: 1)
+        XCTAssertEqual(p.x, 8 / (100.0 * 4 / 3 - 100) * 2, accuracy: 1e-6, "dragging left shows more of the right")
+        XCTAssertEqual(p.y, 0, "no vertical overflow, no vertical pan")
+        XCTAssertEqual(pannedOffset(.zero, by: CGSize(width: -500, height: 0), media: media, cell: cell, zoom: 1).x, 1)
+        XCTAssertEqual(pannedOffset(CGPoint(x: 0.5, y: 0), by: CGSize(width: 500, height: -500), media: media, cell: cell, zoom: 2), CGPoint(x: -1, y: 1))
+        // The picture moves with the finger: the dragged point stays under it.
+        let before = fillFrame(media: media, cell: CGRect(origin: .zero, size: cell), zoom: 2, offset: .zero)
+        let after = fillFrame(media: media, cell: CGRect(origin: .zero, size: cell), zoom: 2,
+                              offset: pannedOffset(.zero, by: CGSize(width: 10, height: -7), media: media, cell: cell, zoom: 2))
+        XCTAssertEqual(after.minX - before.minX, 10, accuracy: 1e-6)
+        XCTAssertEqual(after.minY - before.minY, -7, accuracy: 1e-6)
+        XCTAssertEqual(pinchedZoom(1, by: 0.5), 1)
+        XCTAssertEqual(pinchedZoom(2, by: 1.5), 3)
+        XCTAssertEqual(pinchedZoom(3, by: 2), 4)
+    }
 }

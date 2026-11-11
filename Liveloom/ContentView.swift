@@ -17,7 +17,10 @@ struct ContentView: View {
     @State private var layout: Layout? // the grid; kept for the item count while a free template is shown
     @State private var free: FreeTemplate? // a free (non-grid) template, drawn instead of `layout` when set
     @State private var category = TemplateCategory.grid
-    @State private var arrangeOn = false // drag, pinch and twist move a free template's cells
+    @State private var adjustOn = false // drags and pinches on the preview adjust crops, captions and free-template cells
+    @State private var selectedFrame: Int? // Adjust on a free template: the cell showing its move and resize handles
+    @GestureState private var cropStart: (zoom: CGFloat, offset: CGPoint)? // the crop as the current Adjust gesture found it
+    @GestureState private var captionStart: CGRect? // the caption's bar as the current drag found it
     @State private var aspect = CanvasAspect.story
     @State private var style = CollageStyle()
     @State private var editing: Int?
@@ -137,14 +140,13 @@ struct ContentView: View {
                             TipLine(statuses: designing ? ["Sending \(items.count) previews and your brief to Claude…", "Waiting for Claude's design…"]
                                 : ["Sending \(items.count) previews to Claude…", "Waiting for Claude's layout…"])
                         }
-                        if free != nil {
-                            Toggle("Arrange", systemImage: "hand.draw", isOn: $arrangeOn)
-                                .toggleStyle(.button)
-                                .font(.callout)
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                                .accessibilityHint("While on, drag, pinch and twist a cell to move, resize and rotate it.")
-                                .accessibilityIdentifier("arrangeToggle")
-                        }
+                        Toggle("Adjust", systemImage: "hand.draw", isOn: Binding(get: { adjustOn }, set: { adjustOn = $0; selectedFrame = nil }))
+                            .toggleStyle(.button)
+                            .font(.callout)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            .accessibilityHint(free == nil ? "While on, drag a photo to move it in its cell, pinch to zoom, and drag a caption to place it."
+                                : "While on, drag a photo to move it in its cell, pinch to zoom, drag a caption to place it, and tap a cell for handles that move, resize and turn it.")
+                            .accessibilityIdentifier("adjustToggle")
                         if swapFrom != nil {
                             HStack {
                                 Text("Tap the photo to swap with").font(.callout.bold())
@@ -195,6 +197,7 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
+            .scrollDisabled(adjustOn) // drags on the preview adjust it rather than scroll the page
             .accessibilityHidden(editingText != nil)
             .overlay { if let target = editingText, let layout { textEditor(target, layout) } }
             .toolbar(editingText == nil ? .automatic : .hidden, for: .navigationBar)
@@ -359,6 +362,7 @@ struct ContentView: View {
     private func setItems(_ new: [CollageItem], layout newLayout: Layout?) {
         editing = nil // the editor is bound to an index
         swapFrom = nil
+        selectedFrame = nil
         items = new
         templates = (2...12).contains(new.count) ? Layout.templates(count: new.count, saved: saved) : []
         layout = newLayout ?? templates.first
@@ -614,7 +618,7 @@ struct ContentView: View {
                     let selected = free?.family == family
                     Button {
                         free = FreeTemplate(family, count: items.count, aspect: aspect, titleSpace: style.titleSpace, titleSpaceSize: style.titleSpaceSize)
-                        arrangeOn = false
+                        selectedFrame = nil
                     } label: {
                         FreeOutline(template: FreeTemplate(family, count: items.count, aspect: aspect, titleSpace: style.titleSpace, titleSpaceSize: style.titleSpaceSize))
                             .frame(width: 44 * min(1, aspect.size.width / aspect.size.height), height: 44)
@@ -666,16 +670,22 @@ struct ContentView: View {
                             if let from = swapFrom {
                                 _ = swap(from, i)
                                 swapFrom = nil
-                            } else if selectedOverlay != nil { selectedOverlay = nil } else { editing = i }
+                            } else if selectedOverlay != nil {
+                                selectedOverlay = nil
+                            } else if adjustOn, free != nil {
+                                selectedFrame = selectedFrame == i ? nil : i
+                            } else {
+                                editing = i
+                            }
                         }
-                        .modifier(ArrangeGestures(enabled: arrangeOn && free != nil, cell: Binding(get: { free.flatMap { $0.cells.indices.contains(i) ? $0.cells[i] : nil } ?? FreeTemplate.Cell(frame: .zero) },
-                                                                                             set: { free?.cells[i] = $0 }), canvas: size))
+                        .gesture(cropGesture(i, cell: cell.size), including: adjustOn ? .all : .subviews)
                         // Long-press and drag onto another cell to swap; edits travel with the item.
-                        .modifier(SwapDrag(enabled: !(arrangeOn && free != nil), index: i, preview: image.frame(width: min(cell.width, 120), height: min(cell.height, 120))) { j in
+                        .modifier(SwapDrag(enabled: !adjustOn, index: i, preview: image.frame(width: min(cell.width, 120), height: min(cell.height, 120))) { j in
                             swap(i, j)
                         })
                         .accessibilityElement()
                         .accessibilityLabel("Item \(i + 1), \(items[i].video == nil ? "photo" : "video")")
+                        .accessibilityValue(String(format: "Zoom %.2fx, offset %.2f, %.2f", item.zoom, item.offset.x, item.offset.y))
                         .accessibilityHint("Opens the editor. Long-press and drag onto another cell to swap.")
                         .accessibilityAddTraits(.isButton)
                         .accessibilityAction { editing = i }
@@ -698,6 +708,7 @@ struct ContentView: View {
                             .rotationEffect(.radians(p.rotation))
                             .position(x: p.frame.midX + c.x * cos(p.rotation) - c.y * sin(p.rotation), y: p.frame.midY + c.x * sin(p.rotation) + c.y * cos(p.rotation))
                             .onTapGesture { selectedOverlay = nil; editingText = .caption(id) }
+                            .gesture(captionDrag(id, box: box, cell: p.photo.size), including: adjustOn ? .all : .subviews)
                             .allowsHitTesting(swapFrom == nil)
                             .accessibilityElement()
                             .accessibilityLabel("Caption: \(items[p.item].caption.text)")
@@ -712,9 +723,37 @@ struct ContentView: View {
                         try? await Task.sleep(for: .seconds((overlays.map(\.animationLength).max() ?? 0) + 0.4))
                         if !Task.isCancelled { overlayPlay = nil }
                     }
+                if adjustOn, let k = selectedFrame, let f = free, f.cells.indices.contains(k), let p = placed.first(where: { $0.item == k }) {
+                    FrameHandles(cell: Binding(get: { free?.cells[k] ?? f.cells[k] }, set: { if free?.cells.indices.contains(k) == true { free?.cells[k] = $0 } }),
+                                 placed: p, canvas: size)
+                }
             }
         }
         .aspectRatio(aspect.size.width / aspect.size.height, contentMode: .fit)
+    }
+
+    /// Adjust mode on a cell: a drag pans the photo in its cell and a pinch zooms it, as the editor's crop does.
+    private func cropGesture(_ i: Int, cell: CGSize) -> some Gesture {
+        let begin = { (s: inout (zoom: CGFloat, offset: CGPoint)?) in if s == nil, items.indices.contains(i) { s = (items[i].zoom, items[i].offset) } }
+        return DragGesture(minimumDistance: 2)
+            .updating($cropStart) { _, s, _ in begin(&s) }
+            .onChanged { v in
+                guard items.indices.contains(i) else { return }
+                items[i].offset = pannedOffset(cropStart?.offset ?? items[i].offset, by: v.translation, media: items[i].shown.size, cell: cell, zoom: items[i].zoom)
+            }
+            .simultaneously(with: MagnifyGesture()
+                .updating($cropStart) { _, s, _ in begin(&s) }
+                .onChanged { v in if items.indices.contains(i) { items[i].zoom = pinchedZoom(cropStart?.zoom ?? items[i].zoom, by: v.magnification) } })
+    }
+
+    /// Adjust mode on a caption: a drag places it anywhere in its cell.
+    private func captionDrag(_ id: UUID, box: CGRect, cell: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 2)
+            .updating($captionStart) { _, s, _ in if s == nil { s = box } }
+            .onChanged { v in
+                guard let k = items.firstIndex(where: { $0.id == id }) else { return }
+                items[k].caption.center = draggedCaption(from: captionStart ?? box, by: v.translation, in: cell)
+            }
     }
 
     /// The grid the loading view fills in: the default template for the pick count (as setItems picks it), else rows of 5.

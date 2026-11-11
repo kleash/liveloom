@@ -445,7 +445,10 @@ struct TextPanel: View {
             case .caption(let c):
                 Picker("Look", selection: c.look) { ForEach(Caption.Look.allCases, id: \.self) { Text($0.rawValue) } }
                     .pickerStyle(.segmented).accessibilityIdentifier("textPanelLook")
-                Picker("Position", selection: c.position) { ForEach(Caption.Position.allCases, id: \.self) { Text($0.rawValue) } }
+                // A preset replaces a position dragged in Adjust mode.
+                Picker("Position", selection: Binding(get: { c.wrappedValue.position }, set: { c.wrappedValue.position = $0; c.wrappedValue.center = nil })) {
+                    ForEach(Caption.Position.allCases, id: \.self) { Text($0.rawValue) }
+                }
                     .pickerStyle(.segmented).accessibilityIdentifier("textPanelPosition")
             }
         }

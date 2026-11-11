@@ -213,16 +213,11 @@ struct ItemEditor: View {
     private func cropGesture(size: CGSize) -> some Gesture {
         MagnifyGesture()
             .updating($zoomStart) { _, start, _ in if start == nil { start = item.zoom } }
-            .onChanged { v in item.zoom = min(max((zoomStart ?? item.zoom) * v.magnification, 1), 4) }
+            .onChanged { v in item.zoom = pinchedZoom(zoomStart ?? item.zoom, by: v.magnification) }
             .simultaneously(with: DragGesture()
                 .updating($offsetStart) { _, start, _ in if start == nil { start = item.offset } }
                 .onChanged { v in
-                    let start = offsetStart ?? item.offset
-                    // Offset is relative to the overflow, so convert the finger travel into that unit.
-                    let f = fillFrame(media: item.shown.size, cell: CGRect(origin: .zero, size: size), zoom: item.zoom, offset: .zero)
-                    let ox = (f.width - size.width) / 2, oy = (f.height - size.height) / 2
-                    item.offset = CGPoint(x: ox > 0 ? min(max(start.x - v.translation.width / ox, -1), 1) : 0,
-                                          y: oy > 0 ? min(max(start.y - v.translation.height / oy, -1), 1) : 0)
+                    item.offset = pannedOffset(offsetStart ?? item.offset, by: v.translation, media: item.shown.size, cell: size, zoom: item.zoom)
                 })
     }
 

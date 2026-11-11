@@ -101,42 +101,64 @@ struct TemplateChips: View {
     }
 }
 
-/// Arrange mode on a free template's cell: drag to move, pinch to resize, twist to rotate. Off, it adds nothing.
-struct ArrangeGestures: ViewModifier {
-    let enabled: Bool
-    @Binding var cell: FreeTemplate.Cell
-    let canvas: CGSize
-    @GestureState private var start: FreeTemplate.Cell? // the cell as it was when the current gesture began
+extension FreeTemplate.Cell {
+    /// Moved by a drag of `t` points on a canvas of `canvas` points; at least half of it stays on the canvas.
+    func moved(by t: CGSize, canvas: CGSize) -> Self {
+        var c = self
+        c.frame.origin = CGPoint(x: min(max(frame.minX + t.width / canvas.width, -frame.width / 2), 1 - frame.width / 2),
+                                 y: min(max(frame.minY + t.height / canvas.height, -frame.height / 2), 1 - frame.height / 2))
+        return c
+    }
 
-    func body(content: Content) -> some View {
-        let begin = { (s: inout FreeTemplate.Cell?) in if s == nil { s = cell } }
-        let gesture = DragGesture(coordinateSpace: .global)
-            .updating($start) { _, s, _ in begin(&s) }
-            .onChanged { v in
-                let s = start ?? cell
-                cell.frame.origin = CGPoint(x: min(max(s.frame.minX + v.translation.width / canvas.width, -s.frame.width / 2), 1 - s.frame.width / 2),
-                                            y: min(max(s.frame.minY + v.translation.height / canvas.height, -s.frame.height / 2), 1 - s.frame.height / 2))
-            }
-            .simultaneously(with: MagnifyGesture()
-                .updating($start) { _, s, _ in begin(&s) }
-                .onChanged { v in
-                    let s = start ?? cell, k = min(max(v.magnification, 0.08 / s.frame.width), 1.5 / s.frame.width)
-                    let center = CGPoint(x: cell.frame.midX, y: cell.frame.midY)
-                    cell.frame = CGRect(x: center.x - s.frame.width * k / 2, y: center.y - s.frame.height * k / 2, width: s.frame.width * k, height: s.frame.height * k)
-                })
-            .simultaneously(with: RotateGesture()
-                .updating($start) { _, s, _ in begin(&s) }
-                .onChanged { v in cell.rotation = (start ?? cell).rotation + v.rotation.degrees })
-        if enabled {
-            content.highPriorityGesture(gesture)
-                .accessibilityHint("Arrange is on: drag to move, pinch to resize, twist to rotate.")
-        } else {
-            content
-        }
+    /// Scaled about its centre and turned so that its bottom-right corner, as drawn (tilted), follows a drag of `t`
+    /// points; its width stays within 8% to 150% of the canvas.
+    func resized(cornerBy t: CGSize, canvas: CGSize) -> Self {
+        let r = rotation * .pi / 180, hx = frame.width * canvas.width / 2, hy = frame.height * canvas.height / 2
+        let v0 = CGPoint(x: hx * cos(r) - hy * sin(r), y: hx * sin(r) + hy * cos(r)), v = CGPoint(x: v0.x + t.width, y: v0.y + t.height)
+        let k = min(max(hypot(v.x, v.y) / max(hypot(v0.x, v0.y), 1e-6), 0.08 / frame.width), 1.5 / frame.width)
+        var c = self
+        c.frame = CGRect(x: frame.midX - frame.width * k / 2, y: frame.midY - frame.height * k / 2, width: frame.width * k, height: frame.height * k)
+        c.rotation = rotation + Double(atan2(v.y, v.x) - atan2(v0.y, v0.x)) * 180 / .pi
+        return c
     }
 }
 
-/// Long-press and drag onto another cell to swap (off while arranging, where a drag moves the cell).
+/// Adjust mode's handles on the selected free-template cell: one at its top-left corner moves it, one at its bottom-right
+/// corner resizes and turns it (both corners as drawn, tilted with the cell).
+struct FrameHandles: View {
+    @Binding var cell: FreeTemplate.Cell
+    let placed: PlacedCell // the cell on the preview canvas, in points
+    let canvas: CGSize
+    @GestureState private var start: FreeTemplate.Cell?
+
+    var body: some View {
+        let f = placed.frame, r = placed.rotation
+        let corner = { (sx: CGFloat, sy: CGFloat) -> CGPoint in
+            let dx: CGFloat = sx * f.width / 2, dy: CGFloat = sy * f.height / 2
+            return CGPoint(x: f.midX + dx * cos(r) - dy * sin(r), y: f.midY + dx * sin(r) + dy * cos(r))
+        }
+        ZStack(alignment: .topLeading) {
+            Rectangle().strokeBorder(.yellow, lineWidth: 2).frame(width: f.width, height: f.height)
+                .rotationEffect(.radians(r)).position(x: f.midX, y: f.midY).allowsHitTesting(false)
+            handle("arrow.up.and.down.and.arrow.left.and.right", at: corner(-1, -1), id: "frameMove") { $0.moved(by: $1, canvas: canvas) }
+            handle("arrow.up.left.and.arrow.down.right", at: corner(1, 1), id: "frameResize") { $0.resized(cornerBy: $1, canvas: canvas) }
+        }
+    }
+
+    private func handle(_ icon: String, at p: CGPoint, id: String, change: @escaping (FreeTemplate.Cell, CGSize) -> FreeTemplate.Cell) -> some View {
+        Image(systemName: icon).font(.system(size: 13, weight: .bold)).foregroundStyle(.black)
+            .frame(width: 30, height: 30).background(.yellow, in: Circle()).shadow(radius: 2)
+            .frame(width: 44, height: 44).contentShape(Circle())
+            .position(p)
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global) // global: the handle itself moves while dragged
+                .updating($start) { _, s, _ in if s == nil { s = cell } }
+                .onChanged { v in cell = change(start ?? cell, v.translation) })
+            .accessibilityLabel(id == "frameMove" ? "Move cell" : "Resize and turn cell")
+            .accessibilityIdentifier(id)
+    }
+}
+
+/// Long-press and drag onto another cell to swap (off in Adjust mode, where a drag pans the photo).
 struct SwapDrag<Preview: View>: ViewModifier {
     let enabled: Bool
     let index: Int

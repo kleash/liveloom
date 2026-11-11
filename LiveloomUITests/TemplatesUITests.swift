@@ -71,19 +71,25 @@ extension WalkthroughUITests {
         done.tap()
         XCTAssertTrue(done.waitForNonExistence(timeout: 5))
 
-        // Arrange: drag a cell to move it; off again, a long-press swap still works.
-        let arrange = el("arrangeToggle")
-        reveal(arrange)
-        arrange.tap()
-        reveal(cell1)
+        // Adjust: tap a cell for its handles, drag the move handle to move it and the corner one to resize it.
+        let adjust = el("adjustToggle")
+        reveal(adjust)
+        adjust.tap()
+        cell1.tap()
+        let move = el("frameMove"), resize = el("frameResize")
+        XCTAssertTrue(move.waitForExistence(timeout: 5) && resize.exists, "no frame handles on the tapped cell")
         let before = cell1.frame
-        let grab = cell1.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        grab.press(forDuration: 0.1, thenDragTo: grab.withOffset(CGVector(dx: 50, dy: 40)))
-        XCTAssertNotEqual(cell1.frame, before, "Arrange drag didn't move the cell")
+        let grab = move.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grab.press(forDuration: 0.1, thenDragTo: grab.withOffset(CGVector(dx: 30, dy: 20)))
+        XCTAssertNotEqual(cell1.frame, before, "the move handle didn't move the cell")
+        let moved = cell1.frame
+        let corner = resize.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        corner.press(forDuration: 0.1, thenDragTo: corner.withOffset(CGVector(dx: 30, dy: 30)))
+        XCTAssertGreaterThan(cell1.frame.width, moved.width, "the corner handle didn't enlarge the cell")
         shot("template-arranged")
-        reveal(arrange)
-        arrange.tap()
-        XCTAssertFalse(arrange.isSelected, "Arrange stayed on")
+        adjust.tap()
+        XCTAssertFalse(adjust.isSelected, "Adjust stayed on")
+        XCTAssertFalse(move.exists, "handles stayed after Adjust")
 
         // A Live Photo from a scrapbook template.
         el("templateCategory-Scrapbook").tap()

@@ -235,6 +235,7 @@ struct Design: Codable, Equatable {
         var flipped: Bool
         var captionText, captionPosition, captionSize, captionLook: String
         var captionFont, captionColorHex: String? // absent counts as "" (the app's default)
+        var captionX, captionY: Double? // absent: captionPosition's preset
     }
     struct Layer: Codable, Equatable {
         var kind, text, font, colorHex, background, place: String
@@ -268,7 +269,7 @@ private let designSchema: [String: Any] = {
         "quarterTurns": ["type": "integer"], "flipped": ["type": "boolean"], "captionText": string,
         "captionPosition": names(Caption.Position.allCases.map(\.rawValue)), "captionSize": names(Caption.Size.allCases.map(\.rawValue)),
         "captionLook": names(Caption.Look.allCases.map(\.rawValue)), "captionFont": names([""] + Overlay.Font.allCases.map(\.rawValue)),
-        "captionColorHex": string,
+        "captionColorHex": string, "captionX": number, "captionY": number,
     ])
     let layer = object([
         "kind": names(["text", "emoji", "shape"]), "text": string, "font": names([""] + Overlay.Font.allCases.map(\.rawValue)),
@@ -435,7 +436,11 @@ private let designSystemPrompt: String = {
     cell). "captionLook":
     \(list(Caption.Look.allCases) { "\($0.rawValue): \(describe($0))" })
     "captionFont" is "" for the app's semibold sans serif, or one of the overlay fonts below. "captionColorHex" is the \
-    text colour, "" for the look's own (white, or black on the light bar).
+    text colour, "" for the look's own (white, or black on the light bar). "captionX" and "captionY" place the caption's \
+    centre in its cell, each 0 to 1 from the cell's top-left corner; the caption is kept inside the cell, so captionY 0 \
+    hugs the top and 1 the bottom. Each position has its preset: \
+    \(Caption.Position.allCases.map { "\($0.rawValue) is \($0.point.x), \($0.point.y)" }.joined(separator: "; ")). Use the preset \
+    of "captionPosition" unless the caption must move, for example off a face.
     Use captions sparingly; the title belongs in an overlay.
 
     Overlays. "overlays" is drawn over the whole collage, in order (later ones on top), at most 8. "kind" is "text", \
@@ -526,7 +531,8 @@ func design(of state: DesignState, explanation: String = "") -> Design {
                         brightness: item.brightness, contrast: item.contrast, saturation: item.saturation, quarterTurns: item.quarterTurns,
                         flipped: item.flipped, captionText: item.caption.text, captionPosition: item.caption.position.rawValue,
                         captionSize: item.caption.size.rawValue, captionLook: item.caption.look.rawValue,
-                        captionFont: item.caption.font?.rawValue ?? "", captionColorHex: item.caption.color ?? "")
+                        captionFont: item.caption.font?.rawValue ?? "", captionColorHex: item.caption.color ?? "",
+                        captionX: item.caption.point.x, captionY: item.caption.point.y)
         },
         overlays: state.overlays.filter { $0.byClaude == true }.map(layer),
         backgroundHex: free?.background.first ?? Overlay.hex(state.style.background),
@@ -606,6 +612,9 @@ func applying(_ d: Design, to state: DesignState, aspect: CanvasAspect, keep: In
         item.caption = Caption(text: limited(c.captionText, words: 6, lines: 2), position: Caption.Position(rawValue: c.captionPosition) ?? .bottom,
                                size: Caption.Size(rawValue: c.captionSize) ?? .medium, look: Caption.Look(rawValue: c.captionLook) ?? .shadow,
                                font: Overlay.Font(rawValue: c.captionFont ?? ""), color: safeHex(c.captionColorHex ?? ""))
+        // A point off the position's preset is a free position.
+        let point = CGPoint(x: clamp(c.captionX ?? .nan, 0...1, item.caption.position.point.x), y: clamp(c.captionY ?? .nan, 0...1, item.caption.position.point.y))
+        item.caption.center = point == item.caption.position.point ? nil : point
         item.refreshPreview()
         return item
     }

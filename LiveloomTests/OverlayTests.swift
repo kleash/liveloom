@@ -199,6 +199,35 @@ final class OverlayTests: XCTestCase {
         XCTAssertEqual(opened[0].caption, styled)
     }
 
+    /// A caption dragged in Adjust mode: its centre is clamped to the cell and its bar to the padding; the presets are
+    /// fixed points that draw exactly where the old top, middle and bottom did; the free position survives drafts.
+    func testCaptionFreePositionIsClampedAndPresetsAreFixedPoints() throws {
+        let size = CGSize(width: 600, height: 400), pad = 0.06 * 400.0
+        var c = Caption(text: "Still dancing", position: .bottom)
+        let bottom = try XCTUnwrap(captionBox(c, size: size))
+        XCTAssertEqual(bottom.maxY, 400 - pad, accuracy: 1e-6)
+        XCTAssertEqual(bottom.midX, 300, accuracy: 1e-6)
+        XCTAssertEqual(try XCTUnwrap(captionBox(Caption(text: "Still dancing", position: .top), size: size)).minY, pad, accuracy: 1e-6)
+        XCTAssertEqual(Caption.Position.allCases.map(\.point), [CGPoint(x: 0.5, y: 0), CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.5, y: 1)])
+        // A drag up and left from the bottom bar: the centre follows, in the unit cell.
+        let moved = draggedCaption(from: bottom, by: CGSize(width: -60, height: -100), in: size)
+        XCTAssertEqual(moved.x, (bottom.midX - 60) / 600, accuracy: 1e-9)
+        XCTAssertEqual(moved.y, (bottom.midY - 100) / 400, accuracy: 1e-9)
+        c.center = moved
+        XCTAssertEqual(try XCTUnwrap(captionBox(c, size: size)).midY, bottom.midY - 100, accuracy: 1e-6)
+        // Far past the corner: the centre stops at the cell's edge and the bar stays inside the padding.
+        c.center = draggedCaption(from: bottom, by: CGSize(width: -5000, height: -5000), in: size)
+        XCTAssertEqual(c.center, .zero)
+        let corner = try XCTUnwrap(captionBox(c, size: size))
+        XCTAssertEqual(corner.minX, pad, accuracy: 1e-6)
+        XCTAssertEqual(corner.minY, pad, accuracy: 1e-6)
+        c.center = draggedCaption(from: bottom, by: CGSize(width: 5000, height: 5000), in: size)
+        XCTAssertEqual(c.center, CGPoint(x: 1, y: 1))
+        XCTAssertEqual(try XCTUnwrap(captionBox(c, size: size)).maxX, 600 - pad, accuracy: 1e-6)
+        c.center = CGPoint(x: 0.3, y: 0.4)
+        XCTAssertEqual(try JSONDecoder().decode(Caption.self, from: try JSONEncoder().encode(c)), c)
+    }
+
     /// Sum of alpha over the image.
     private func ink(_ image: CGImage?) -> Int {
         guard let image else { return 0 }
