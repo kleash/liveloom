@@ -41,6 +41,9 @@ struct ContentView: View {
     @State private var loading: [(kind: String, item: CollageItem?)] = [] // the picks being loaded, each item set once ready
     @State private var loadingAdds = false // `loading` holds only picks being added; the collage stays on screen
     @State private var stage = "" // the export stage, from the exporter
+    @State private var overlays: [Overlay] = [] // text and stickers over the whole collage
+    @State private var selectedOverlay: UUID?
+    @State private var editingOverlay: UUID?
     @State private var proxies: [UUID: URL] = [:] // small upright copies of clips, by item id, for the moving preview
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -75,6 +78,14 @@ struct ContentView: View {
                             Button("New Template", systemImage: "square.grid.3x3.square") { showCreator = true }
                                 .accessibilityIdentifier("newTemplateButton")
                             Spacer()
+                            Menu {
+                                Button("Text", systemImage: "textformat") { addOverlay(Overlay(kind: .text, text: "Your text", size: 0.08)) }
+                                Button("Emoji", systemImage: "face.smiling") { addOverlay(Overlay(kind: .emoji, text: "😍", size: 0.15)) }
+                                Button("Shape", systemImage: "heart") { addOverlay(Overlay(kind: .shape, color: "#FF375F", size: 0.2)) }
+                            } label: { Label("Add", systemImage: "plus.circle") }
+                            .accessibilityLabel("Add text or sticker")
+                            .accessibilityIdentifier("addOverlayButton")
+                            Spacer()
                             Button("Save as Template", systemImage: "square.and.arrow.down") {
                                 if !saved.contains(layout) { saved.append(layout); Layout.setSaved(saved) }
                                 status = "Layout saved as a template."
@@ -82,6 +93,8 @@ struct ContentView: View {
                             .accessibilityIdentifier("saveCurrentTemplateButton")
                         }
                         .font(.callout)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                         Picker("Aspect ratio", selection: $aspect) {
                             ForEach(CanvasAspect.allCases, id: \.self) { Text($0.rawValue) }
                         }
@@ -157,6 +170,15 @@ struct ContentView: View {
             .fullScreenCover(isPresented: Binding(get: { savedAs != nil }, set: { if !$0 { savedAs = nil } }), onDismiss: removeExported) {
                 ResultView(kind: savedAs ?? "", files: exported, aspect: aspect.size.width / aspect.size.height, status: status)
             }
+            .sheet(isPresented: Binding(get: { editingOverlay != nil }, set: { if !$0 { editingOverlay = nil } })) {
+                if let k = overlays.firstIndex(where: { $0.id == editingOverlay }) {
+                    OverlayEditor(overlay: $overlays[k]) {
+                        overlays.remove(at: k)
+                        editingOverlay = nil
+                        selectedOverlay = nil
+                    }
+                }
+            }
             .sheet(isPresented: $showDrafts) { DraftsSheet { draft in Task { await open(draft) } } }
             .sheet(isPresented: $showClaudeSettings, onDismiss: { hasKey = APIKeyStore.load() != nil }) { ClaudeSettings() }
             .sheet(isPresented: $showCreator) {
@@ -202,6 +224,12 @@ struct ContentView: View {
         undo = new
     }
 
+    private func addOverlay(_ o: Overlay) {
+        overlays.append(o)
+        selectedOverlay = o.id
+        editingOverlay = o.id
+    }
+
     private func setItems(_ new: [CollageItem], layout newLayout: Layout?) {
         editing = nil // the editor is bound to an index
         items = new
@@ -225,7 +253,7 @@ struct ContentView: View {
 
     private func saveCurrentDraft(_ layout: Layout) {
         do {
-            draftID = try saveDraft(id: draftID, items: items, layout: layout, aspect: aspect, style: style, quality: quality, length: length)
+            draftID = try saveDraft(id: draftID, items: items, layout: layout, aspect: aspect, style: style, quality: quality, length: length, overlays: overlays)
             status = "Draft saved."
         } catch {
             status = "Couldn't save the draft: \(error.localizedDescription)"
@@ -241,6 +269,8 @@ struct ContentView: View {
             style = draft.style
             quality = draft.quality
             length = draft.length
+            overlays = draft.overlays ?? []
+            selectedOverlay = nil
             setItems(loaded, layout: draft.layout)
             undo = nil
             claudeNote = ""
@@ -382,7 +412,7 @@ struct ContentView: View {
                         .clipShape(.rect(cornerRadius: style.radius(size.width)))
                     image
                         .offset(x: cell.minX, y: cell.minY)
-                        .onTapGesture { editing = i }
+                        .onTapGesture { if selectedOverlay != nil { selectedOverlay = nil } else { editing = i } }
                         // Long-press and drag onto another cell to swap; edits travel with the item.
                         .draggable(String(i)) { image.frame(width: min(cell.width, 120), height: min(cell.height, 120)) }
                         .dropDestination(for: String.self) { values, _ in
@@ -399,6 +429,7 @@ struct ContentView: View {
                         .accessibilityIdentifier("cell-\(i)")
                 }
                 LayoutDividers(layout: Binding(get: { layout }, set: { self.layout = $0 }), size: size)
+                OverlayLayer(overlays: $overlays, selected: $selectedOverlay, size: size) { editingOverlay = $0 }
             }
         }
         .aspectRatio(aspect.size.width / aspect.size.height, contentMode: .fit)
@@ -521,13 +552,13 @@ struct ContentView: View {
         let canvas = quality.canvas(aspect)
         do {
             if kind == "Photo" {
-                let photo = try await exportPhoto(items: items, rects: layout.rects, canvas: canvas, style: style, length: length) { report($0, $1) }
+                let photo = try await exportPhoto(items: items, rects: layout.rects, canvas: canvas, style: style, length: length, overlays: overlays) { report($0, $1) }
                 exported = [photo] // Photos copies it; the result screen still reads it
                 stage = "Saving to Photos"
                 _ = try await savePhoto(photo)
                 status = "Photo saved to Photos"
             } else {
-                let out = try await exportLivePhoto(items: items, rects: layout.rects, canvas: canvas, style: style, length: length) { report($0, $1) }
+                let out = try await exportLivePhoto(items: items, rects: layout.rects, canvas: canvas, style: style, length: length, overlays: overlays) { report($0, $1) }
                 stage = "Saving to Photos"
                 if kind == "Video" {
                     try? FileManager.default.removeItem(at: out.photo)

@@ -24,6 +24,7 @@ struct Draft: Codable {
     var background: [CGFloat] // sRGB components
     var quality: ExportQuality
     var length: Double
+    var overlays: [Overlay]? // absent in drafts saved before overlays
 
     var folder: URL { draftsFolder.appendingPathComponent(id.uuidString) }
     var style: CollageStyle {
@@ -38,13 +39,13 @@ let draftsFolder = URL.applicationSupportDirectory.appendingPathComponent("Draft
 /// files from an earlier save of the same draft are removed only after the new `draft.json` is in place.
 @discardableResult
 func saveDraft(id: UUID? = nil, items: [CollageItem], layout: Layout, aspect: CanvasAspect, style: CollageStyle,
-               quality: ExportQuality, length: Double) throws -> UUID {
+               quality: ExportQuality, length: Double, overlays: [Overlay] = []) throws -> UUID {
     let fm = FileManager.default
     let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
     var draft = Draft(id: id ?? UUID(), saved: Date(), items: [], layout: layout, aspect: aspect, spacing: style.spacing,
                       cornerRadius: style.cornerRadius,
                       background: style.background.converted(to: sRGB, intent: .defaultIntent, options: nil)?.components ?? [0, 0, 0, 1],
-                      quality: quality, length: length)
+                      quality: quality, length: length, overlays: overlays)
     let folder = draft.folder
     try fm.createDirectory(at: folder, withIntermediateDirectories: true)
     do {

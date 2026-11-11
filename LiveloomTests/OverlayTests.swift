@@ -1,0 +1,136 @@
+import AVFoundation
+import ImageIO
+import XCTest
+@testable import Liveloom
+
+final class OverlayTests: XCTestCase {
+    private let canvas = CanvasAspect.square.size
+    private let whole = [CGRect(x: 0, y: 0, width: 1, height: 1)]
+
+    /// RGBA8 pixels, top-left origin.
+    private func pixels(_ image: CGImage) -> (data: [UInt8], width: Int, height: Int) {
+        let w = image.width, h = image.height
+        var data = [UInt8](repeating: 0, count: w * h * 4)
+        let ctx = CGContext(data: &data, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return (data, w, h)
+    }
+
+    /// Bounding box of pixels with alpha above a quarter, in pixels.
+    private func drawnBounds(_ image: CGImage) -> CGRect {
+        let p = pixels(image)
+        var minX = p.width, minY = p.height, maxX = -1, maxY = -1
+        for y in 0..<p.height { for x in 0..<p.width where p.data[(y * p.width + x) * 4 + 3] > 64 {
+            minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+        } }
+        return maxX < 0 ? .null : CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)
+    }
+
+    /// Exported photo of a black canvas under `overlays`.
+    private func exported(_ overlays: [Overlay]) async throws -> CGImage {
+        let black = try stillItem(CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 400, height: 400)))
+        let url = try await exportPhoto(items: [black], rects: whole, canvas: canvas, overlays: overlays)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let decoded = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary // before the file goes
+        return try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, decoded) })
+    }
+
+    /// Light pixels in the top, middle and bottom thirds.
+    private func lightThirds(_ image: CGImage) -> [Int] {
+        let p = pixels(image)
+        return (0..<3).map { t in
+            var n = 0
+            for y in stride(from: p.height * t / 3, to: p.height * (t + 1) / 3, by: 2) {
+                for x in stride(from: 0, to: p.width, by: 2) where p.data[(y * p.width + x) * 4] > 216 { n += 1 }
+            }
+            return n
+        }
+    }
+
+    func testTextLandsAtItsPlacementInTheExport() async throws {
+        var counts: [[Int]] = []
+        for place in Overlay.Place.allCases {
+            let text = Overlay(kind: .text, text: "Hello", center: CGPoint(x: 0.5, y: Overlay.centerY(place)), size: 0.08)
+            counts.append(lightThirds(try await exported([text])))
+        }
+        let none = lightThirds(try await exported([]))
+        XCTAssertEqual(none, [0, 0, 0])
+        for (k, c) in counts.enumerated() {
+            XCTAssert(c[k] > 100 && c.indices.allSatisfy { $0 == k || c[$0] == 0 }, "\(Overlay.Place.allCases[k]): \(c)")
+        }
+    }
+
+    func testOverlaysAlsoReachTheLivePhotoVideo() async throws {
+        let black = try stillItem(CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 400, height: 400)))
+        let text = Overlay(kind: .text, text: "Hello", center: CGPoint(x: 0.5, y: Overlay.centerY(.footer)), size: 0.08)
+        let live = try await exportLivePhoto(items: [black], rects: whole, canvas: canvas, overlays: [text])
+        defer { for url in [live.photo, live.video] { try? FileManager.default.removeItem(at: url) } }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: live.video))
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let frame = try await generator.image(at: CMTime(value: 45, timescale: 30)).image
+        let c = lightThirds(frame)
+        XCTAssert(c[2] > 100 && c[0] == 0 && c[1] == 0, "video frame: \(c)")
+    }
+
+    func testSizeAndRotationChangeTheDrawnBounds() throws {
+        let size = CGSize(width: 1000, height: 1000)
+        let base = Overlay(kind: .text, text: "Wide text", size: 0.06)
+        let b = drawnBounds(try XCTUnwrap(overlayImage([base], size: size)))
+        XCTAssertGreaterThan(b.width, b.height * 2, "text is wider than tall: \(b)")
+        XCTAssertEqual(b.midX, 500, accuracy: 12)
+        XCTAssertEqual(b.midY, 500, accuracy: 12)
+        var big = base
+        big.size = 0.12
+        let bb = drawnBounds(try XCTUnwrap(overlayImage([big], size: size)))
+        XCTAssertEqual(bb.width / b.width, 2, accuracy: 0.25, "double size, double width: \(b) → \(bb)")
+        var turned = base
+        turned.rotation = 90
+        let tb = drawnBounds(try XCTUnwrap(overlayImage([turned], size: size)))
+        XCTAssertEqual(tb.width, b.height, accuracy: 8, "a quarter turn swaps width and height: \(b) → \(tb)")
+        XCTAssertEqual(tb.height, b.width, accuracy: 8)
+        XCTAssertEqual(overlaySize(base, width: 1000).width / overlaySize(base, width: 500).width, 2, accuracy: 0.05, "scales with the canvas")
+    }
+
+    func testEmojiAndEveryShapeDrawInTheirColour() throws {
+        let size = CGSize(width: 400, height: 400)
+        let emoji = Overlay(kind: .emoji, text: "😍", size: 0.3)
+        XCTAssertFalse(drawnBounds(try XCTUnwrap(overlayImage([emoji], size: size))).isNull, "emoji drew nothing")
+        for shape in Overlay.Shape.allCases {
+            let o = Overlay(kind: .shape, shape: shape, color: "#FF0000", size: 0.5)
+            let p = pixels(try XCTUnwrap(overlayImage([o], size: size), "\(shape)"))
+            let opaque = stride(from: 0, to: p.data.count, by: 4).filter { p.data[$0 + 3] > 200 }
+            XCTAssertGreaterThan(opaque.count, 400, "\(shape) drew too little")
+            for i in opaque.prefix(500) {
+                XCTAssert(p.data[i] > 200 && p.data[i + 1] < 40 && p.data[i + 2] < 40, "\(shape) pixel isn't red: \(p.data[i...(i + 3)])")
+            }
+        }
+        XCTAssertEqual(lastEmoji("ab😍c🎉"), "🎉")
+        XCTAssertEqual(lastEmoji("👍🏽"), "👍🏽")
+        XCTAssertNil(lastEmoji("abc 123 #"))
+        XCTAssertEqual(Overlay.hex(UIColor(red: 1, green: 0.5, blue: 0, alpha: 1).cgColor), "#FF8000")
+        XCTAssertEqual(Overlay(color: "#FF8000").uiColor, UIColor(red: 1, green: 128 / 255, blue: 0, alpha: 1))
+    }
+
+    func testOverlaysSurviveDraftsAndOldDraftsStillOpen() async throws {
+        let items = [try stillItem(CIImage(color: .red).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64))),
+                     try stillItem(CIImage(color: .blue).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64)))]
+        let overlays = [Overlay(kind: .text, text: "Day one\nat the beach", font: .marker, color: "#FFD60A", background: .dark,
+                                center: CGPoint(x: 0.3, y: 0.88), size: 0.07, rotation: -8),
+                        Overlay(kind: .shape, shape: .star, color: "#FF2D55", size: 0.2)]
+        let id = try saveDraft(items: items, layout: Layout.templates(count: 2)[0], aspect: .square, style: CollageStyle(),
+                               quality: .hd, length: 3, overlays: overlays)
+        defer { deleteDraft(id) }
+        let draft = try XCTUnwrap(loadDrafts().first { $0.id == id })
+        XCTAssertEqual(draft.overlays, overlays)
+        // A draft saved before overlays existed has no "overlays" key.
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: try JSONEncoder().encode(draft)) as? [String: Any])
+        json["overlays"] = nil
+        let old = try JSONDecoder().decode(Draft.self, from: try JSONSerialization.data(withJSONObject: json))
+        XCTAssertNil(old.overlays)
+        let opened = try await openDraft(old)
+        defer { removeFiles(opened) }
+        XCTAssertEqual(opened.count, 2)
+    }
+}

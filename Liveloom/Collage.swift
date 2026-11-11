@@ -192,18 +192,18 @@ func captionImage(_ caption: Caption, size: CGSize) -> CGImage? {
 /// The collage lasts min(`length`, longest clip span); shorter clips loop from their trim start, stills hold (2 s if all stills).
 /// `progress` gets the fraction done and the stage running ("Preparing clip 2 of 6", "Composing frames").
 func exportLivePhoto(items: [CollageItem], rects: [CGRect], canvas: CGSize, style: CollageStyle = CollageStyle(), length: Double = 3,
-                     progress: @escaping (Double, String) -> Void = { _, _ in }) async throws -> (photo: URL, video: URL) {
-    let out = try await renderCollage(items: items, rects: rects, canvas: canvas, style: style, length: length, keyOnly: false, progress: progress)
+                     overlays: [Overlay] = [], progress: @escaping (Double, String) -> Void = { _, _ in }) async throws -> (photo: URL, video: URL) {
+    let out = try await renderCollage(items: items, rects: rects, canvas: canvas, style: style, length: length, overlays: overlays, keyOnly: false, progress: progress)
     return (out.photo, out.video!)
 }
 
 /// The Live Photo's key photo alone (the frame it shows when not playing) as a plain JPEG still, decoding only that frame of each clip.
 func exportPhoto(items: [CollageItem], rects: [CGRect], canvas: CGSize, style: CollageStyle = CollageStyle(), length: Double = 3,
-                 progress: @escaping (Double, String) -> Void = { _, _ in }) async throws -> URL {
-    try await renderCollage(items: items, rects: rects, canvas: canvas, style: style, length: length, keyOnly: true, progress: progress).photo
+                 overlays: [Overlay] = [], progress: @escaping (Double, String) -> Void = { _, _ in }) async throws -> URL {
+    try await renderCollage(items: items, rects: rects, canvas: canvas, style: style, length: length, overlays: overlays, keyOnly: true, progress: progress).photo
 }
 
-private func renderCollage(items: [CollageItem], rects: [CGRect], canvas: CGSize, style: CollageStyle, length: Double, keyOnly: Bool,
+private func renderCollage(items: [CollageItem], rects: [CGRect], canvas: CGSize, style: CollageStyle, length: Double, overlays: [Overlay], keyOnly: Bool,
                            progress: @escaping (Double, String) -> Void) async throws -> (photo: URL, video: URL?) {
     precondition(items.count == rects.count)
     let id = UUID().uuidString
@@ -269,7 +269,8 @@ private func renderCollage(items: [CollageItem], rects: [CGRect], canvas: CGSize
     let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
     // CIColor needs RGB components; the default black is a greyscale CGColor.
     let background = CIColor(cgColor: style.background.converted(to: colorSpace, intent: .defaultIntent, options: nil) ?? style.background)
-    /// Output frame `i`: every cell over the background.
+    let overlayLayer = overlayImage(overlays, size: canvas).map { CIImage(cgImage: $0) } // the same drawing the preview shows
+    /// Output frame `i`: every cell over the background, then the overlays.
     func compose(_ i: Int) throws -> CIImage {
         var image = CIImage(color: background).cropped(to: canvasRect)
         for k in items.indices {
@@ -286,7 +287,7 @@ private func renderCollage(items: [CollageItem], rects: [CGRect], canvas: CGSize
                 image = content.composited(over: image)
             }
         }
-        return image
+        return overlayLayer.map { $0.composited(over: image).cropped(to: canvasRect) } ?? image
     }
     /// The key photo JPEG; for a Live Photo, MakerApple tag 17 carries the content identifier, which pairs it with the video.
     func writePhoto(_ image: CGImage?, live: Bool) throws {
