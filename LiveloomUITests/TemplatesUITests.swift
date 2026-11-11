@@ -40,6 +40,21 @@ extension WalkthroughUITests {
             reveal(el("cell-0"))
             shot("template-\(category.lowercased())-\(family)")
         }
+        // Title space keeps a band free of photos, so the layout gets shorter.
+        let titleSpace = el("titleSpacePicker")
+        reveal(titleSpace)
+        let full = frames()
+        titleSpace.tap()
+        let header = app.buttons["Header"].firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 5), "title space choices missing")
+        header.tap()
+        reveal(el("cell-0"))
+        let span = { (f: [CGRect]) in f.reduce(f[0]) { $0.union($1) }.height } // scroll-independent
+        XCTAssertLessThan(span(frames()), span(full) * 0.95, "header title space didn't shrink the layout")
+        shot("template-title-space-header")
+        reveal(titleSpace)
+        titleSpace.tap()
+        app.buttons["None"].firstMatch.tap()
         el("templateCategory-Grid").tap()
         XCTAssertTrue(labeled("label BEGINSWITH %@", "Layout 1 of").waitForExistence(timeout: 5), "grid templates missing")
         shot("template-grid-chips")
