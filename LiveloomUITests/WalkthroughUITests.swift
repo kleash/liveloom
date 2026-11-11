@@ -1,0 +1,288 @@
+import XCTest
+
+/// One end-to-end walkthrough; screenshots go to the test report and to /tmp/liveloom-shots/<device>[-<LL_SUFFIX>]/.
+final class WalkthroughUITests: XCTestCase {
+    let app = XCUIApplication()
+    lazy var shotDir: URL = {
+        let env = ProcessInfo.processInfo.environment
+        var name = env["SIMULATOR_DEVICE_NAME"] ?? "device"
+        if let suffix = env["LL_SUFFIX"], !suffix.isEmpty { name += "-" + suffix }
+        let url = URL(fileURLWithPath: "/tmp/liveloom-shots").appendingPathComponent(name)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }()
+    var step = 0
+
+    func shot(_ name: String) {
+        step += 1
+        let label = String(format: "%02d-%@", step, name)
+        let png = XCUIScreen.main.screenshot().pngRepresentation
+        try? png.write(to: shotDir.appendingPathComponent(label + ".png"))
+        let a = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        a.name = label
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
+    func el(_ id: String) -> XCUIElement { app.descendants(matching: .any).matching(identifier: id).firstMatch }
+    func labeled(_ format: String, _ args: CVarArg...) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: format, argumentArray: args)).firstMatch
+    }
+    var window: CGRect { app.windows.firstMatch.frame }
+
+    /// Scrolls the main scroll view until `e` lies fully below the nav bar and inside the window.
+    func reveal(_ e: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<10 {
+            guard e.exists else { break }
+            let f = e.frame, w = window
+            let top = max(w.minY + 60, app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame.maxY : 0)
+            let dy: CGFloat = f.maxY > w.maxY - 10 ? -min(f.maxY - w.maxY + 40, 300, max(f.minY - top, 60))
+                : f.minY < top ? min(top - f.minY + 40, 300) : 0
+            if dy == 0 { break }
+            // Both ends from normalized offsets: withOffset() drags go the wrong way in landscape. Left margin: the right one is the scroll indicator.
+            let sv = app.scrollViews.firstMatch, h = sv.frame.height
+            let start = sv.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: sv.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5 + dy / h)),
+                        withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        XCTAssertTrue(e.exists && e.isHittable, "\(e) not reachable", file: file, line: line)
+    }
+
+    /// A control must be non-empty and lie inside the window once scrolled to.
+    func assertOnScreen(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
+        let e = el(id)
+        XCTAssertTrue(e.waitForExistence(timeout: 5), "\(id) missing", file: file, line: line)
+        reveal(e, file: file, line: line)
+        let f = e.frame
+        XCTAssertTrue(f.width > 10 && f.height > 10, "\(id) too small: \(f)", file: file, line: line)
+        XCTAssertTrue(window.insetBy(dx: -1, dy: -1).contains(f), "\(id) \(f) outside window \(window)", file: file, line: line)
+    }
+
+    func assertPrimaryControls() {
+        assertOnScreen("pickButton")
+        // The whole preview must fit the visible height, not just be scrollable into view.
+        let preview = el("cell-0")
+        XCTAssertTrue(preview.exists)
+        let cells = (0..<4).map { el("cell-\($0)").frame }
+        let union = cells.reduce(cells[0]) { $0.union($1) }
+        XCTAssertLessThanOrEqual(union.height, window.height, "preview \(union) taller than window \(window)")
+        assertOnScreen("cell-0")
+        assertOnScreen("cell-3")
+        assertOnScreen("createButton")
+        reveal(el("pickButton"))
+    }
+
+    func frames() -> [CGRect] { (0..<4).map { el("cell-\($0)").frame } }
+
+    func testWalkthrough() throws {
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
+        addUIInterruptionMonitor(withDescription: "Photos") { alert in
+            for b in ["Allow", "Allow Full Access", "OK"] where alert.buttons[b].exists { alert.buttons[b].firstMatch.tap(); return true }
+            return false
+        }
+        app.launch()
+
+        // 1. Empty state
+        XCTAssertTrue(el("pickButton").waitForExistence(timeout: 10))
+        XCTAssertTrue(el("pickButton").isHittable)
+        XCTAssertFalse(el("createButton").exists)
+        let sizeNote = "window \(window) orientation portrait"
+        print("LL screen: \(sizeNote)")
+        try? sizeNote.write(to: shotDir.appendingPathComponent("screen-size.txt"), atomically: true, encoding: .utf8)
+        shot("empty")
+
+        // 2. Pick the first 4 items in the system picker
+        el("pickButton").tap()
+        let photos = app.images.matching(identifier: "PXGGridLayout-Info")
+        guard photos.firstMatch.waitForExistence(timeout: 60) else {
+            shot("picker-missing")
+            return XCTFail("picker photos not found\n\(app.debugDescription)")
+        }
+        shot("picker")
+        // Picker cells report not-hittable (out-of-process view), so tap their centres.
+        for i in 0..<4 { photos.element(boundBy: i).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        // The confirm button moves between iOS versions (nav bar "Done", or a floating checkmark), so match it anywhere.
+        let confirm = app.buttons.matching(NSPredicate(format: "label IN %@ OR identifier IN %@", ["Done", "Add"], ["Done", "Add"])).firstMatch
+        guard confirm.waitForExistence(timeout: 5) else { return XCTFail("picker confirm not found\n\(app.debugDescription)") }
+        XCTAssertTrue(confirm.isEnabled, "picker confirm not enabled")
+        confirm.tap()
+        XCTAssertTrue(el("cell-3").waitForExistence(timeout: 60), "4 cells did not appear")
+        XCTAssertFalse(el("cell-4").exists)
+        XCTAssertTrue(el("createButton").exists)
+        shot("preview-4-cells")
+
+        // 3. Third template
+        let before3 = frames()
+        let third = labeled("label BEGINSWITH %@", "Layout 3 of")
+        XCTAssertTrue(third.exists, "template 3 missing")
+        third.tap()
+        XCTAssertTrue(third.isSelected)
+        XCTAssertNotEqual(frames(), before3, "template tap didn't change the layout")
+        shot("template-3")
+
+        // 4. Divider drag
+        let divider = labeled("label == %@", "Divider")
+        XCTAssertTrue(divider.exists, "no divider handle")
+        let before4 = frames()
+        let c = divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        c.press(forDuration: 0.1, thenDragTo: c.withOffset(CGVector(dx: 60, dy: 60)))
+        XCTAssertNotEqual(frames(), before4, "divider drag didn't change a cell frame")
+        shot("divider-dragged")
+
+        // 5. Long-press swap cell-0 onto cell-1
+        let cell0 = el("cell-0"), cell1 = el("cell-1")
+        reveal(cell1) // the drop target must be on screen (small screens)
+        let img0 = cell0.screenshot().pngRepresentation, img1 = cell1.screenshot().pngRepresentation
+        let labels = (cell0.label, cell1.label)
+        shot("swap-before")
+        cell0.press(forDuration: 1.2, thenDragTo: cell1, withVelocity: .slow, thenHoldForDuration: 0.8)
+        sleep(1)
+        let swapped = cell0.screenshot().pngRepresentation != img0 || cell1.screenshot().pngRepresentation != img1
+            || (cell0.label, cell1.label) != labels
+        XCTAssertTrue(swapped, "long-press drag didn't swap cell-0 and cell-1")
+        shot("swap-after")
+
+        // 6. Editor
+        cell0.tap()
+        let done = el("editorDone")
+        XCTAssertTrue(done.waitForExistence(timeout: 5), "editor didn't open")
+        let crop = labeled("label BEGINSWITH %@", "Crop.")
+        XCTAssertTrue(crop.exists, "crop area missing")
+        crop.pinch(withScale: 2.5, velocity: 2)
+        XCTAssertFalse(crop.label.hasSuffix("Zoom 1.0x"), "pinch didn't zoom: \(crop.label)")
+        let bright = el("brightnessSlider")
+        if bright.exists {
+            let v = bright.value as? String
+            bright.adjust(toNormalizedSliderPosition: 0.85)
+            XCTAssertNotEqual(bright.value as? String, v, "brightness slider didn't move")
+        } else { XCTFail("brightness slider missing") }
+        let mono = app.buttons["Mono"]
+        if mono.exists { mono.tap(); XCTAssertTrue(mono.isSelected, "filter not selected") } else { XCTFail("filter Mono missing") }
+        let trim = el("trimStart")
+        if trim.exists {
+            if !trim.isHittable { app.swipeUp() }
+            let v = trim.value as? String
+            trim.adjust(toNormalizedSliderPosition: 0.5)
+            // A clip of 0.5 s or less is already at the minimum trim, so its start can't move.
+            let end = Double((el("trimEnd").value as? String ?? "").split(separator: " ").first ?? "") ?? 0
+            if end > 0.6 { XCTAssertNotEqual(trim.value as? String, v, "trimStart didn't move") }
+            print("LL trim: start \(v ?? "-") -> \(trim.value as? String ?? "-"), end \(end)")
+        }
+        shot("editor")
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+
+        // 7. Style sliders and aspect
+        for id in ["spacingSlider", "cornerSlider"] {
+            let s = el(id)
+            reveal(s)
+            let v = s.value as? String
+            s.adjust(toNormalizedSliderPosition: 0.8)
+            XCTAssertNotEqual(s.value as? String, v, "\(id) didn't move")
+        }
+        let aspect = el("aspectPicker")
+        reveal(aspect)
+        let previewBefore = cell0.frame.union(el("cell-3").frame)
+        app.buttons["1:1"].tap()
+        XCTAssertTrue(app.buttons["1:1"].isSelected)
+        shot("aspect-1x1")
+        XCTAssertNotEqual(cell0.frame.union(el("cell-3").frame), previewBefore, "aspect change didn't resize preview")
+        app.buttons["9:16"].tap()
+        XCTAssertTrue(app.buttons["9:16"].isSelected)
+        shot("styled-9x16")
+
+        // 7b. Quality and length (the Create below then exercises a 4K, 5 s export)
+        reveal(el("qualityPicker"))
+        app.buttons["4K"].tap()
+        XCTAssertTrue(app.buttons["4K"].isSelected)
+        reveal(el("lengthPicker"))
+        XCTAssertFalse(labeled("label BEGINSWITH %@", "Longer than 3 s").exists)
+        app.buttons["5 s"].tap()
+        XCTAssertTrue(app.buttons["5 s"].isSelected)
+        XCTAssertTrue(labeled("label BEGINSWITH %@", "Longer than 3 s").waitForExistence(timeout: 2), "length caption missing")
+        shot("quality-length")
+
+        // 8. Sheets
+        reveal(el("newTemplateButton"))
+        el("newTemplateButton").tap()
+        XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 5), "template sheet didn't open")
+        shot("new-template-sheet")
+        app.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["Cancel"].waitForNonExistence(timeout: 5))
+        el("claudeSettingsButton").tap()
+        XCTAssertTrue(el("apiKeyField").waitForExistence(timeout: 5), "Claude sheet didn't open")
+        shot("claude-sheet")
+        app.navigationBars["Claude"].buttons["Done"].tap()
+        XCTAssertTrue(el("apiKeyField").waitForNonExistence(timeout: 5))
+
+        // 9. Create
+        assertPrimaryControls()
+        let create = el("createButton")
+        reveal(create)
+        create.tap()
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let status = el("statusLabel")
+        let deadline = Date().addingTimeInterval(180)
+        while Date() < deadline && !status.label.contains("Saved") && !status.label.hasPrefix("Error") {
+            for b in ["Allow", "Allow Full Access"] {
+                if springboard.buttons[b].exists { springboard.buttons[b].firstMatch.tap() }
+                if app.alerts.buttons[b].exists { app.alerts.buttons[b].firstMatch.tap() }
+            }
+            app.swipeUp(velocity: .slow) // also lets the interruption monitor fire
+            sleep(2)
+        }
+        XCTAssertEqual(status.label, "Saved to Photos")
+        reveal(status)
+        shot("created")
+
+        // 9b. Drafts: save, reopen from the sheet (cells, quality and length come back), then swipe-delete it
+        reveal(el("saveDraftButton"))
+        el("saveDraftButton").tap()
+        XCTAssertEqual(status.label, "Draft saved.")
+        el("draftsButton").tap()
+        let draft0 = el("draft-0")
+        XCTAssertTrue(draft0.waitForExistence(timeout: 5), "drafts sheet didn't list the draft")
+        shot("drafts-sheet")
+        draft0.tap()
+        XCTAssertTrue(draft0.waitForNonExistence(timeout: 5))
+        let opened = NSPredicate(format: "label == %@", "Draft opened.")
+        wait(for: [expectation(for: opened, evaluatedWith: status)], timeout: 30)
+        XCTAssertTrue(el("cell-3").waitForExistence(timeout: 5), "cells didn't come back")
+        XCTAssertFalse(el("cell-4").exists)
+        XCTAssertTrue(app.buttons["4K"].isSelected && app.buttons["5 s"].isSelected, "quality/length not restored")
+        shot("draft-reopened")
+        el("draftsButton").tap()
+        XCTAssertTrue(draft0.waitForExistence(timeout: 5))
+        draft0.swipeLeft()
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertTrue(draft0.waitForNonExistence(timeout: 5), "swipe didn't delete the draft")
+        app.navigationBars["Drafts"].buttons["Done"].tap()
+
+        // 10. Landscape
+        reveal(el("pickButton"))
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        print("LL screen landscape: window \(window)")
+        try? "\(sizeNote)\nwindow \(window) orientation landscape".write(to: shotDir.appendingPathComponent("screen-size.txt"), atomically: true, encoding: .utf8)
+        shot("landscape-main")
+        assertPrimaryControls()
+        shot("landscape-scrolled")
+        reveal(cell0)
+        cell0.tap()
+        if done.waitForExistence(timeout: 5) {
+            XCTAssertTrue(crop.exists && crop.frame.height >= 100, "landscape crop area too small or missing")
+            XCTAssertTrue(done.isHittable)
+            shot("landscape-editor")
+            done.tap()
+            XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        } else {
+            XCTFail("editor didn't open in landscape")
+            shot("landscape-editor-missing")
+        }
+        XCUIDevice.shared.orientation = .portrait
+        sleep(2)
+        assertPrimaryControls()
+        shot("portrait-again")
+    }
+}

@@ -1,0 +1,385 @@
+import AVFoundation
+import CoreImage
+import ImageIO
+import Photos
+import UIKit
+import UniformTypeIdentifiers
+
+struct CollageError: LocalizedError {
+    let errorDescription: String?
+    init(_ message: String) { errorDescription = message }
+}
+
+let ciContext = CIContext()
+
+/// Spacing and corner radius are in points at a 390-pt-wide canvas and scale with the canvas width.
+struct CollageStyle {
+    var spacing: CGFloat = 2
+    var cornerRadius: CGFloat = 0
+    var background: CGColor = UIColor.black.cgColor
+    func gap(_ canvasWidth: CGFloat) -> CGFloat { spacing * canvasWidth / 390 }
+    func radius(_ canvasWidth: CGFloat) -> CGFloat { cornerRadius * canvasWidth / 390 }
+}
+
+/// Built-in looks offered in the editor (Core Image names).
+let photoEffects = ["CIPhotoEffectMono", "CIPhotoEffectNoir", "CIPhotoEffectChrome", "CIPhotoEffectFade", "CIPhotoEffectInstant", "CIPhotoEffectTransfer"]
+
+/// One picked item: a still image or a video file (a Live Photo is its paired video), plus its crop and trim.
+struct CollageItem {
+    var still: URL? // image file; decoded through ImageIO only at the size a view or the export needs
+    var stillSize: CGSize = .zero // oriented pixel size
+    var video: URL?
+    var isLivePhoto = false
+    var duration: Double = 0
+    var thumb: UIImage
+    var zoom: CGFloat = 1
+    var offset: CGPoint = .zero // -1...1 per axis, see fillFrame
+    var trimStart: Double = 0
+    var trimEnd: Double = 0
+    var filter: String? // one of photoEffects
+    var brightness: Double = 0, contrast: Double = 1, saturation: Double = 1
+    var quarterTurns = 0 // clockwise
+    var flipped = false
+    var preview: UIImage? // thumb through cellLook when edited, for the preview and editor
+
+    var shown: UIImage { preview ?? thumb }
+    var isEdited: Bool { quarterTurns % 4 != 0 || flipped || filter != nil || brightness != 0 || contrast != 1 || saturation != 1 }
+
+    /// `size` after the rotate step.
+    func turned(_ size: CGSize) -> CGSize { quarterTurns % 2 == 0 ? size : CGSize(width: size.height, height: size.width) }
+
+    mutating func refreshPreview() {
+        guard isEdited, let cg = thumb.cgImage else { preview = nil; return }
+        let image = cellLook(CIImage(cgImage: cg), self)
+        preview = ciContext.createCGImage(image, from: image.extent).map { UIImage(cgImage: $0) }
+    }
+
+    init(still url: URL) throws {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? CGFloat, let h = props[kCGImagePropertyPixelHeight] as? CGFloat,
+              let thumb = Self.decode(url, maxPixel: 1000)
+        else { throw CollageError("That image couldn't be read.") }
+        let rotated = ((props[kCGImagePropertyOrientation] as? Int) ?? 1) >= 5 // EXIF 5...8 swap width and height
+        still = url
+        stillSize = rotated ? CGSize(width: h, height: w) : CGSize(width: w, height: h)
+        self.thumb = UIImage(cgImage: thumb)
+    }
+
+    /// Oriented image no larger than `maxPixel` on its long side, decoded without the full-size bitmap.
+    static func decode(_ url: URL, maxPixel: CGFloat) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(1, Int(maxPixel.rounded(.up))), kCGImageSourceShouldCacheImmediately: true,
+        ] as CFDictionary)
+    }
+
+    /// `length` is the collage length; the default span is the first `length` seconds.
+    init(video url: URL, length: Double = 3) async throws {
+        let asset = AVURLAsset(url: url)
+        duration = try await asset.load(.duration).seconds
+        guard duration > 0 else { throw CollageError("The video is empty.") }
+        video = url
+        thumb = try await Self.frame(of: url, at: 0)
+        trimEnd = min(length, duration)
+    }
+
+    static func frame(of url: URL, at seconds: Double) async throws -> UIImage {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1000, height: 1000)
+        generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 30)
+        generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 30)
+        return UIImage(cgImage: try await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)).image)
+    }
+
+    /// Keeps the trimmed span within 0.5 s...`maxSpan` (the collage length) by moving the end if needed.
+    mutating func setTrimStart(_ s: Double, maxSpan: Double = 3) {
+        trimStart = min(max(s, 0), max(duration - 0.5, 0))
+        trimEnd = min(max(trimEnd, trimStart + 0.5), trimStart + maxSpan, duration)
+    }
+
+    mutating func setTrimEnd(_ e: Double, maxSpan: Double = 3) {
+        trimEnd = min(max(e, min(0.5, duration)), duration)
+        trimStart = max(min(trimStart, trimEnd - 0.5), trimEnd - maxSpan, 0)
+    }
+}
+
+/// A cell's look, shared by the preview, the editor and the export so they can't drift apart: (already oriented)
+/// media → rotate/flip → aspect-fill + crop into `cell` (Core Image coordinates; nil keeps the whole image and the
+/// preview crops it with the same fillFrame) → filter → colour controls.
+func cellLook(_ media: CIImage, _ item: CollageItem, cell: CGRect? = nil) -> CIImage {
+    var t = CGAffineTransform(rotationAngle: -CGFloat(item.quarterTurns % 4) * .pi / 2)
+    if item.flipped { t = t.concatenating(CGAffineTransform(scaleX: -1, y: 1)) }
+    var image = media.transformed(by: t)
+    image = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
+    if let cell {
+        // fillFrame is top-left origin; flip it inside the cell.
+        let placed = fillFrame(media: image.extent.size, cell: CGRect(origin: .zero, size: cell.size), zoom: item.zoom, offset: item.offset)
+        let s = placed.width / image.extent.width
+        image = image.transformed(by: CGAffineTransform(scaleX: s, y: s)
+            .concatenating(CGAffineTransform(translationX: cell.minX + placed.minX, y: cell.minY + cell.height - placed.maxY))).cropped(to: cell)
+    }
+    if let filter = item.filter { image = image.applyingFilter(filter) }
+    if item.brightness != 0 || item.contrast != 1 || item.saturation != 1 {
+        image = image.applyingFilter("CIColorControls", parameters: [kCIInputBrightnessKey: item.brightness, kCIInputContrastKey: item.contrast, kCIInputSaturationKey: item.saturation])
+    }
+    return image
+}
+
+/// Renders the collage into a Live Photo pair: a 30 fps .mov (H.264, or HEVC above 1080 px wide) and a JPEG key photo
+/// of its middle frame, linked by a shared content identifier. `rects` are unit-square cells (see Layout.rects), one per item.
+/// The collage lasts min(`length`, longest clip span); shorter clips loop from their trim start, stills hold (2 s if all stills).
+func exportLivePhoto(items: [CollageItem], rects: [CGRect], canvas: CGSize, style: CollageStyle = CollageStyle(), length: Double = 3,
+                     progress: @escaping (Double) -> Void = { _ in }) async throws -> (photo: URL, video: URL) {
+    precondition(items.count == rects.count)
+    let id = UUID().uuidString
+    let videoURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(id).mov")
+    let photoURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(id).jpg")
+    let canvasRect = CGRect(origin: .zero, size: canvas)
+    let gap = style.gap(canvas.width), radius = style.radius(canvas.width)
+    let cells = rects.map { r in // Core Image is bottom-left
+        let c = cellFrame(r, in: canvas, gap: gap)
+        return CGRect(x: c.minX, y: canvas.height - c.maxY, width: c.width, height: c.height)
+    }
+
+    let spans = items.filter { $0.video != nil }.map { $0.trimEnd - $0.trimStart }
+    let duration = spans.isEmpty ? 2.0 : min(length, spans.max()!)
+    let frameCount = max(1, Int((duration * 30).rounded()))
+
+    // Every cell is rendered through cellLook up front: stills once, clips one at a time into cell-sized JPEG files on
+    // disk, so only one decoder (and its 4K buffers) is ever alive and memory doesn't grow with the collage length.
+    // shortcut: intermediates are per-frame JPEGs (measured 660 MB for 12 clips x 10 s x 4K, so about 2 GB at 30 s); write one small movie per clip if disk use matters.
+    let framesDir = FileManager.default.temporaryDirectory.appendingPathComponent("\(id)-frames")
+    try FileManager.default.createDirectory(at: framesDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: framesDir) } // also on failure and cancel
+    // Frames on disk per clip; output frame i uses frame i % count, so a shorter clip loops.
+    let clipFrames: [Int?] = items.map { item in
+        item.video == nil ? nil : min(frameCount, max(1, Int(((item.trimEnd - item.trimStart) * 30).rounded())))
+    }
+    // Progress is split by estimated work: a decoded clip frame costs about a tenth of an HD output frame, and an output
+    // frame scales with the canvas pixels.
+    // shortcut: weights measured on the simulator (software HEVC); recalibrate from device timings if the bar visibly jumps.
+    let decodeWork = Double(clipFrames.compactMap { $0 }.reduce(0, +))
+    let composeWork = Double(frameCount) * 10 * canvas.width * canvas.height / (1080 * 1920)
+    let clipShare = decodeWork / (decodeWork + composeWork)
+    var done = 0.0
+    var stills: [CIImage?] = Array(repeating: nil, count: items.count)
+    for (k, item) in items.enumerated() {
+        if let url = item.still {
+            let placed = fillFrame(media: item.turned(item.stillSize), cell: cells[k], zoom: item.zoom, offset: item.offset)
+            guard let image = CollageItem.decode(url, maxPixel: min(max(placed.width, placed.height), max(item.stillSize.width, item.stillSize.height)))
+            else { throw CollageError("Item \(k + 1) couldn't be decoded.") }
+            stills[k] = cellLook(CIImage(cgImage: image), item, cell: cells[k])
+        } else if let url = item.video, let count = clipFrames[k] {
+            try await cellFrames(url, item: item, index: k, cell: cells[k], count: count, to: framesDir) { f in
+                progress(clipShare * (done + f * Double(count)) / decodeWork)
+            }
+            done += Double(count)
+        }
+    }
+    let frameFile = { (k: Int, i: Int) in framesDir.appendingPathComponent("\(k)-\(i).jpg") }
+
+    let keyIndex = frameCount / 2
+    let keyTime = CMTime(value: CMTimeValue(keyIndex), timescale: 30)
+
+    let writer = try AVAssetWriter(outputURL: videoURL, fileType: .mov)
+    let contentID = AVMutableMetadataItem()
+    contentID.keySpace = .quickTimeMetadata
+    contentID.key = "com.apple.quicktime.content.identifier" as NSString
+    contentID.dataType = "com.apple.metadata.datatype.UTF-8"
+    contentID.value = id as NSString
+    writer.metadata = [contentID]
+
+    let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        AVVideoCodecKey: canvas.width > 1080 ? AVVideoCodecType.hevc : .h264, AVVideoWidthKey: Int(canvas.width), AVVideoHeightKey: Int(canvas.height),
+        AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                                    AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                                    AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2],
+    ])
+    videoInput.expectsMediaDataInRealTime = false
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: videoInput, sourcePixelBufferAttributes: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        kCVPixelBufferWidthKey as String: Int(canvas.width), kCVPixelBufferHeightKey as String: Int(canvas.height),
+    ])
+
+    // Timed metadata track marking the key photo's time, as the Camera app writes it.
+    let stillKey = "mdta/com.apple.quicktime.still-image-time", int8 = "com.apple.metadata.datatype.int8"
+    var hint: CMFormatDescription?
+    CMMetadataFormatDescriptionCreateWithMetadataSpecifications(
+        allocator: kCFAllocatorDefault, metadataType: kCMMetadataFormatType_Boxed,
+        metadataSpecifications: [[kCMMetadataFormatDescriptionMetadataSpecificationKey_Identifier as String: stillKey,
+                                  kCMMetadataFormatDescriptionMetadataSpecificationKey_DataType as String: int8]] as CFArray,
+        formatDescriptionOut: &hint)
+    let metaInput = AVAssetWriterInput(mediaType: .metadata, outputSettings: nil, sourceFormatHint: hint)
+    let metaAdaptor = AVAssetWriterInputMetadataAdaptor(assetWriterInput: metaInput)
+    let still = AVMutableMetadataItem()
+    still.identifier = AVMetadataIdentifier(rawValue: stillKey)
+    still.dataType = int8
+    still.value = -1 as NSNumber // the Camera app's own files carry -1 here
+
+    writer.add(videoInput)
+    writer.add(metaInput)
+    guard writer.startWriting() else { throw writer.error ?? CollageError("Couldn't start writing.") }
+    do { // any failure from here cancels the writer and removes the partial files
+        writer.startSession(atSourceTime: .zero)
+        metaAdaptor.append(AVTimedMetadataGroup(items: [still], timeRange: CMTimeRange(start: keyTime, duration: CMTime(value: 1, timescale: 30))))
+        metaInput.markAsFinished()
+
+        var keyImage: CGImage?
+        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+        // CIColor needs RGB components; the default black is a greyscale CGColor.
+        let background = CIColor(cgColor: style.background.converted(to: colorSpace, intent: .defaultIntent, options: nil) ?? style.background)
+        for i in 0..<frameCount {
+            try Task.checkCancellation()
+            while !videoInput.isReadyForMoreMediaData {
+                guard writer.status == .writing else { throw writer.error ?? CollageError("The video writer stopped.") }
+                try await Task.sleep(nanoseconds: 2_000_000)
+            }
+            try autoreleasepool {
+                var image = CIImage(color: background).cropped(to: canvasRect)
+                for k in items.indices {
+                    let clip = cells[k]
+                    // A clip frame was encoded from clip.integral's origin (see cellFrames).
+                    guard let content = stills[k] ?? clipFrames[k].flatMap({ CIImage(contentsOf: frameFile(k, i % $0)) })?
+                        .transformed(by: CGAffineTransform(translationX: clip.integral.minX, y: clip.integral.minY)).cropped(to: clip)
+                    else { throw CollageError("Item \(k + 1) has no picture.") }
+                    if radius > 0 {
+                        let mask = CIFilter(name: "CIRoundedRectangleGenerator", parameters: ["inputExtent": CIVector(cgRect: clip), "inputRadius": radius, "inputColor": CIColor.white])!.outputImage!
+                        image = content.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: image, kCIInputMaskImageKey: mask])
+                    } else {
+                        image = content.composited(over: image)
+                    }
+                }
+
+                var buffer: CVPixelBuffer?
+                guard let pool = adaptor.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let buffer
+                else { throw writer.error ?? CollageError("Couldn't allocate a frame.") }
+                ciContext.render(image, to: buffer, bounds: canvasRect, colorSpace: colorSpace)
+                if i == keyIndex { keyImage = ciContext.createCGImage(image, from: canvasRect, format: .RGBA8, colorSpace: colorSpace) }
+                guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: 30)) else {
+                    throw writer.error ?? CollageError("Couldn't write a frame.")
+                }
+            }
+            progress(clipShare + (1 - clipShare) * Double(i + 1) / Double(frameCount))
+        }
+        videoInput.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(value: CMTimeValue(frameCount), timescale: 30))
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw writer.error ?? CollageError("Couldn't finish the video.") }
+
+        // Key photo: MakerApple tag 17 carries the same content identifier, which is what pairs it with the video.
+        guard let keyImage, let dest = CGImageDestinationCreateWithURL(photoURL as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+        else { throw CollageError("Couldn't create the key photo.") }
+        CGImageDestinationAddImage(dest, keyImage, [
+            kCGImagePropertyMakerAppleDictionary: ["17": id],
+            kCGImageDestinationLossyCompressionQuality: 0.92,
+        ] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { throw CollageError("Couldn't write the key photo.") }
+    } catch {
+        if writer.status == .writing { writer.cancelWriting() }
+        try? FileManager.default.removeItem(at: videoURL)
+        try? FileManager.default.removeItem(at: photoURL)
+        throw error
+    }
+    return (photoURL, videoURL)
+}
+
+/// Writes `count` JPEGs `<k>-<i>.jpg` into `dir`, one per output frame (30 fps from the trim start) of clip `url`: the finished
+/// cell (cellLook into `cell`, Core Image canvas coordinates) covering `cell.integral` moved to the origin. Decoded at no more
+/// than the size the cell shows it, in 8-bit SDR BT.709 so HDR (HLG / Dolby Vision) clips are tone-mapped rather than washed out.
+private func cellFrames(_ url: URL, item: CollageItem, index k: Int, cell: CGRect, count: Int, to dir: URL,
+                        progress: (Double) -> Void) async throws {
+    let asset = AVURLAsset(url: url)
+    let reader: AVAssetReader, output: AVAssetReaderTrackOutput, transform: CGAffineTransform
+    do {
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw CollageError("it has no picture track") }
+        let natural: CGSize
+        let topLeft: CGAffineTransform
+        (natural, topLeft) = try await track.load(.naturalSize, .preferredTransform)
+        // preferredTransform is in top-left (y-down) coordinates; conjugate by a y-flip for Core Image (y-up).
+        transform = CGAffineTransform(a: topLeft.a, b: -topLeft.b, c: -topLeft.c, d: topLeft.d, tx: 0, ty: 0)
+        let shown = natural.applying(transform)
+        let upright = item.turned(CGSize(width: abs(shown.width), height: abs(shown.height)))
+        let placed = fillFrame(media: upright, cell: cell, zoom: item.zoom, offset: item.offset)
+        let scale = placed.width / upright.width
+        var settings: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            AVVideoColorPropertiesKey: [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                                        AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                                        AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2],
+        ]
+        if scale < 1 { // the decoder scales for us (supported for 8-bit formats)
+            settings[kCVPixelBufferWidthKey as String] = Int((natural.width * scale / 2).rounded(.up)) * 2
+            settings[kCVPixelBufferHeightKey as String] = Int((natural.height * scale / 2).rounded(.up)) * 2
+        }
+        reader = try AVAssetReader(asset: asset)
+        reader.timeRange = CMTimeRange(start: CMTime(seconds: item.trimStart, preferredTimescale: 600),
+                                       end: CMTime(seconds: item.trimEnd, preferredTimescale: 600))
+        output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
+        output.alwaysCopiesSampleData = false
+        reader.add(output)
+        guard reader.startReading() else { throw reader.error ?? CollageError("the decoder didn't start") }
+    } catch {
+        throw CollageError("Item \(k + 1) couldn't be opened: \(error.localizedDescription)")
+    }
+    defer { reader.cancelReading() }
+
+    let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+    var pts = -Double.infinity
+    for i in 0..<count {
+        try Task.checkCancellation()
+        let file = dir.appendingPathComponent("\(k)-\(i).jpg")
+        try autoreleasepool {
+            // Pull to the first frame at or after this output time. Frames passed on the way (high frame-rate sources)
+            // are released undrawn; once the clip runs out the last frame is held.
+            var latest: CMSampleBuffer?
+            while pts < item.trimStart + Double(i) / 30 {
+                guard let sample = output.copyNextSampleBuffer() else {
+                    if reader.status == .failed { throw CollageError("Item \(k + 1) stopped decoding: \(reader.error?.localizedDescription ?? "unknown error")") }
+                    break
+                }
+                guard CMSampleBufferGetImageBuffer(sample) != nil else { continue }
+                pts = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+                latest = sample
+            }
+            if let latest, let buffer = CMSampleBufferGetImageBuffer(latest) {
+                let oriented = CIImage(cvPixelBuffer: buffer).transformed(by: transform)
+                let frame = oriented.transformed(by: CGAffineTransform(translationX: -oriented.extent.minX, y: -oriented.extent.minY))
+                let image = cellLook(frame, item, cell: cell)
+                    .transformed(by: CGAffineTransform(translationX: -cell.integral.minX, y: -cell.integral.minY))
+                try ciContext.writeJPEGRepresentation(of: image, to: file, colorSpace: sRGB,
+                                                      options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.9])
+            } else if i > 0 {
+                try FileManager.default.copyItem(at: dir.appendingPathComponent("\(k)-\(i - 1).jpg"), to: file) // hold the last frame
+            } else {
+                throw CollageError("Item \(k + 1) has no frames in the selected range.")
+            }
+        }
+        progress(Double(i + 1) / Double(count))
+    }
+}
+
+/// Saves the pair as one Live Photo asset and returns its local identifier.
+func saveLivePhoto(photo: URL, video: URL) async throws -> String {
+    try await saveToPhotos([(.photo, photo), (.pairedVideo, video)])
+}
+
+/// Saves the rendered clip as a plain video and returns its local identifier.
+func saveVideo(_ video: URL) async throws -> String {
+    try await saveToPhotos([(.video, video)])
+}
+
+private func saveToPhotos(_ resources: [(PHAssetResourceType, URL)]) async throws -> String {
+    let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+    guard status == .authorized || status == .limited else { throw CollageError("Allow Liveloom to add photos in Settings to save.") }
+    nonisolated(unsafe) var localID: String?
+    try await PHPhotoLibrary.shared().performChanges {
+        let request = PHAssetCreationRequest.forAsset()
+        for (type, url) in resources { request.addResource(with: type, fileURL: url, options: nil) }
+        localID = request.placeholderForCreatedAsset?.localIdentifier
+    }
+    guard let localID else { throw CollageError("Photos didn't create the asset.") }
+    return localID
+}

@@ -1,0 +1,82 @@
+# Liveloom
+
+Liveloom is an iPhone and iPad app that puts Live Photos, videos and still photos into one collage and saves it as a
+single Live Photo, so apps such as Instagram treat it as a Live Photo. It can also save the collage as a plain video.
+
+## Features
+
+- Pick 2–12 Live Photos, videos or stills (up to 30 with Auto-arrange's "Keep best").
+- Generated layout templates for the number of items, draggable dividers, and your own saved templates (2–12 cells,
+  up to 4 bands of up to 4 cells).
+- Long-press and drag to swap two cells.
+- Per item: crop (pinch and drag), rotate, flip, filters, brightness, contrast and saturation; trim for videos and
+  Live Photos.
+- Canvas 9:16, 1:1 or 4:5; spacing, corner radius and background colour.
+- Export as a Live Photo or as a video, in HD or 4K (4K uses HEVC), 3–30 seconds long; shorter clips loop, HDR clips
+  are tone-mapped.
+- Drafts: save a collage and reopen or delete it later.
+- Optional Auto-arrange with Claude (see below).
+
+## Requirements
+
+- Xcode 27.2 (iOS SDK 27), deploying to iOS 18 or later
+- [XcodeGen](https://github.com/yonaskolb/XcodeGen) (the `.xcodeproj` is generated and not committed)
+
+## Build, run and test
+
+```sh
+xcodegen generate
+open Liveloom.xcodeproj
+```
+
+Run the `Liveloom` scheme on a simulator or device (for a device, pick your team under Signing & Capabilities).
+
+Two test schemes:
+
+- `Liveloom`: unit tests (layout, Claude request/response handling, export). The export tests take about 16 minutes.
+- `LiveloomUI`: one end-to-end walkthrough. It picks the first four items in the simulator's photo library.
+
+```sh
+xcodebuild test -project Liveloom.xcodeproj -scheme Liveloom -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max'
+xcodebuild test -project Liveloom.xcodeproj -scheme LiveloomUI -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max'
+```
+
+Some export tests use Live Photo pairs in `Fixtures/` and are skipped without them (see `Fixtures/README.md`).
+
+The tests that read a saved collage back from Photos need full Photos access on the simulator, which `simctl` alone
+does not grant fully. Install the app once (run the tests once), then:
+
+```sh
+xcrun simctl privacy <udid> grant photos com.kleash.liveloom
+xcrun simctl privacy <udid> grant photos-add com.kleash.liveloom
+xcrun simctl shutdown <udid>
+sqlite3 ~/Library/Developer/CoreSimulator/Devices/<udid>/data/Library/TCC/TCC.db \
+  "update access set auth_version=2 where service='kTCCServicePhotos' and client='com.kleash.liveloom'"
+xcrun simctl boot <udid>
+```
+
+## Auto-arrange with Claude (optional)
+
+Auto-arrange asks Claude to choose a layout, the order of the items and their crops (and, with "Keep best", which
+items to keep). It uses your own Anthropic API key: paste it in the Claude sheet (sparkles button); it is stored only
+in this device's Keychain. Small previews of the selected items are sent to Anthropic only when you tap
+Auto-arrange.
+
+## Privacy
+
+No accounts, no analytics, no tracking. Your photos and collages stay on the device; the only thing that leaves it
+is the Auto-arrange request described above. Liveloom asks only for permission to add to your photo library.
+
+## Release
+
+```sh
+DEVELOPMENT_TEAM=<team id> scripts/release-ios.sh            # archive, check, export build/ios/Liveloom.ipa
+DEVELOPMENT_TEAM=<team id> scripts/release-ios.sh --upload   # and upload for TestFlight
+```
+
+See the script's header for the optional `BUILD_NUMBER`, `APPSTORE_KEY_ID` and `APPSTORE_ISSUER`. The app icon is
+drawn by `swift scripts/make-icon.swift Liveloom/Assets.xcassets/AppIcon.appiconset/AppIcon.png`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).

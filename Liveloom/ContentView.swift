@@ -1,0 +1,488 @@
+import Photos
+import PhotosUI
+import SwiftUI
+import UniformTypeIdentifiers
+
+@main
+struct LiveloomApp: App {
+    var body: some Scene { WindowGroup { ContentView() } }
+}
+
+struct ContentView: View {
+    @State private var selection: [PhotosPickerItem] = []
+    @State private var items: [CollageItem] = []
+    @State private var templates: [Layout] = [] // saved, then generated, for the current item count
+    @State private var saved = Layout.saved()
+    @State private var layout: Layout?
+    @State private var aspect = CanvasAspect.story
+    @State private var style = CollageStyle()
+    @State private var editing: Int?
+    @State private var showCreator = false
+    @State private var progress: Double?
+    @State private var status = "Choose 2 to 12 photos, Live Photos or videos (up to 30 with a Claude key)."
+    @State private var result: PHLivePhoto?
+    @State private var showClaudeSettings = false
+    @State private var hasKey = APIKeyStore.load() != nil
+    @State private var instruction = ""
+    @State private var keepBest = false
+    @State private var keep = 6
+    @State private var arranging = false
+    @State private var claudeNote = ""
+    @State private var undo: (items: [CollageItem], layout: Layout?)?
+    @State private var exported: [URL] = [] // the last export's files, kept while its result is shown
+    @State private var visibleHeight: CGFloat = 560
+    @State private var quality = ExportQuality.hd
+    @State private var length = 3.0
+    @State private var draftID: UUID? // the open draft; Save Draft updates it
+    @State private var showDrafts = false
+    @State private var exportTask: Task<Void, Never>?
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    PhotosPicker(selection: $selection, maxSelectionCount: 30, selectionBehavior: .ordered,
+                                 matching: .any(of: [.images, .videos, .livePhotos])) {
+                        Label(items.isEmpty ? "Choose Photos" : "Change Photos", systemImage: "photo.on.rectangle.angled")
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityHint("Pick 2 to 12 items, or up to 30 for Claude to choose from; the pick order is the cell order.")
+                    .accessibilityIdentifier("pickButton")
+                    .disabled(arranging)
+
+                    if items.count > 12 {
+                        Text(hasKey ? "Tap Auto-arrange to keep the best \(keep) of \(items.count)." : "Select up to 12, or save a Claude key to pick the best automatically.")
+                            .multilineTextAlignment(.center)
+                        autoArrangeControls
+                    } else if let layout, items.count >= 2, layout.cellCount == items.count {
+                        templateStrip
+                        HStack {
+                            Button("New Template", systemImage: "square.grid.3x3.square") { showCreator = true }
+                                .accessibilityIdentifier("newTemplateButton")
+                            Spacer()
+                            Button("Save as Template", systemImage: "square.and.arrow.down") {
+                                if !saved.contains(layout) { saved.append(layout); Layout.setSaved(saved) }
+                                status = "Layout saved as a template."
+                            }
+                            .accessibilityIdentifier("saveCurrentTemplateButton")
+                        }
+                        .font(.callout)
+                        Picker("Aspect ratio", selection: $aspect) {
+                            ForEach(CanvasAspect.allCases, id: \.self) { Text($0.rawValue) }
+                        }
+                        .pickerStyle(.segmented)
+                        .accessibilityIdentifier("aspectPicker")
+                        Picker("Quality", selection: $quality) {
+                            ForEach(ExportQuality.allCases, id: \.self) { Text($0.rawValue) }
+                        }
+                        .pickerStyle(.segmented)
+                        .accessibilityIdentifier("qualityPicker")
+                        Picker("Length", selection: Binding(get: { length }, set: { setLength($0) })) {
+                            ForEach(collageLengths, id: \.self) { Text("\(Int($0)) s") }
+                        }
+                        .pickerStyle(.segmented)
+                        .accessibilityIdentifier("lengthPicker")
+                        if length > 3 {
+                            Text("Longer than 3 s may not play in full as a Live Photo in other apps. Save as Video keeps the full length.")
+                                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        }
+                        styleControls
+                        preview(layout).frame(maxHeight: min(max(560, visibleHeight * 0.62), visibleHeight - 32)).disabled(arranging)
+                        autoArrangeControls
+                        HStack {
+                            Button { exportTask = Task { await export(layout, asVideo: false) } } label: {
+                                Label("Create Live Photo", systemImage: "livephoto").lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .accessibilityIdentifier("createButton")
+                            Button { exportTask = Task { await export(layout, asVideo: true) } } label: {
+                                Label("Save as Video", systemImage: "video").lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .accessibilityIdentifier("saveVideoButton")
+                        }
+                        .disabled(progress != nil)
+                        Button("Save Draft", systemImage: "square.and.arrow.down.on.square") { saveCurrentDraft(layout) }
+                            .buttonStyle(.bordered)
+                            .disabled(progress != nil)
+                            .accessibilityIdentifier("saveDraftButton")
+                    }
+                    if let progress { ProgressView(value: progress).accessibilityLabel("Creating") }
+                    Text(status).font(.callout).multilineTextAlignment(.center).accessibilityIdentifier("statusLabel")
+                    if let result {
+                        LivePhotoView(livePhoto: result)
+                            .aspectRatio(aspect.size.width / aspect.size.height, contentMode: .fit)
+                            .frame(maxHeight: min(max(560, visibleHeight * 0.62), visibleHeight - 32))
+                            .accessibilityLabel("Created Live Photo. Press and hold to play.")
+                    }
+                }
+                .padding()
+                .frame(maxWidth: 720)
+                .frame(maxWidth: .infinity)
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
+            .navigationTitle("Liveloom")
+            .toolbar {
+                Button { showDrafts = true } label: { Label("Drafts", systemImage: "tray.full") }
+                    .disabled(progress != nil || arranging)
+                    .accessibilityIdentifier("draftsButton")
+                Button { showClaudeSettings = true } label: { Label("Claude", systemImage: "sparkles") }
+                    .accessibilityIdentifier("claudeSettingsButton")
+            }
+            .sheet(isPresented: $showDrafts) { DraftsSheet { draft in Task { await open(draft) } } }
+            .sheet(isPresented: $showClaudeSettings, onDismiss: { hasKey = APIKeyStore.load() != nil }) { ClaudeSettings() }
+            .sheet(isPresented: $showCreator) {
+                TemplateCreator(draft: layout ?? Layout(bandsAreRows: true, bands: [.init(weight: 1, cells: [1, 1])]),
+                                aspect: aspect.size.width / aspect.size.height) { new in
+                    saved.append(new)
+                    Layout.setSaved(saved)
+                    if new.cellCount == items.count { layout = new }
+                    status = "Template saved."
+                }
+            }
+        }
+        .task(id: selection) { await load(selection) }
+        .onChange(of: scenePhase) { if scenePhase == .background { exportTask?.cancel() } } // GPU work isn't allowed in the background
+        .onChange(of: saved) { templates = Layout.templates(count: items.count, saved: saved) }
+        .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
+            if let i = editing, i < items.count, let layout {
+                let cell = cellFrame(layout.rects[i], in: aspect.size, gap: style.gap(aspect.size.width))
+                ItemEditor(item: $items[i], cellAspect: cell.width / cell.height, maxSpan: length)
+            }
+        }
+    }
+
+    private func setItems(_ new: [CollageItem], layout newLayout: Layout?) {
+        editing = nil // the editor is bound to an index
+        items = new
+        templates = (2...12).contains(new.count) ? Layout.templates(count: new.count, saved: saved) : []
+        layout = newLayout ?? templates.first
+        keep = min(keep, max(2, min(12, new.count)))
+    }
+
+    /// A new length refits every clip's span to it (from the clip's trim start), so the change is visible at once.
+    private func setLength(_ new: Double) {
+        length = new
+        for i in items.indices where items[i].video != nil {
+            items[i].setTrimEnd(min(items[i].trimStart + new, items[i].duration), maxSpan: new)
+        }
+    }
+
+    private func saveCurrentDraft(_ layout: Layout) {
+        do {
+            draftID = try saveDraft(id: draftID, items: items, layout: layout, aspect: aspect, style: style, quality: quality, length: length)
+            status = "Draft saved."
+        } catch {
+            status = "Couldn't save the draft: \(error.localizedDescription)"
+        }
+    }
+
+    private func open(_ draft: Draft) async {
+        status = "Opening draft…"
+        do {
+            let loaded = try await openDraft(draft)
+            removeFiles(items + (undo?.items ?? []))
+            result = nil
+            aspect = draft.aspect
+            style = draft.style
+            quality = draft.quality
+            length = draft.length
+            setItems(loaded, layout: draft.layout)
+            undo = nil
+            claudeNote = ""
+            draftID = draft.id
+            status = "Draft opened."
+        } catch {
+            status = "Couldn't open the draft: \(error.localizedDescription)"
+        }
+    }
+
+    private var styleControls: some View {
+        VStack(spacing: 4) {
+            LabeledContent("Spacing") {
+                Slider(value: $style.spacing, in: 0...24).accessibilityLabel("Spacing").accessibilityIdentifier("spacingSlider")
+            }
+            LabeledContent("Corners") {
+                Slider(value: $style.cornerRadius, in: 0...40).accessibilityLabel("Corner radius").accessibilityIdentifier("cornerSlider")
+            }
+            ColorPicker("Background", selection: $style.background, supportsOpacity: false).accessibilityIdentifier("backgroundPicker")
+        }
+        .font(.callout)
+    }
+
+    private var autoArrangeControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            TextField("Optional instruction, e.g. make the beach video the biggest", text: $instruction)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("autoArrangePrompt")
+            HStack {
+                Toggle("Keep best", isOn: Binding(get: { keepBest || items.count > 12 }, set: { keepBest = $0 }))
+                    .disabled(items.count > 12)
+                    .fixedSize()
+                if keepBest || items.count > 12 {
+                    Stepper("\(keep)", value: $keep, in: 2...max(2, min(12, items.count)))
+                        .accessibilityLabel("Keep best \(keep)")
+                        .accessibilityIdentifier("keepBestStepper")
+                }
+            }
+            .font(.callout)
+            HStack {
+                Button {
+                    Task { await autoArrange() }
+                } label: {
+                    Label("Auto-arrange", systemImage: "sparkles")
+                }
+                .buttonStyle(.bordered)
+                .disabled(!hasKey || items.count < 2 || arranging)
+                .accessibilityHint(hasKey ? "Claude picks the layout, order and crops." : "Save a Claude API key first, with the sparkles button.")
+                .accessibilityIdentifier("autoArrangeButton")
+                if arranging { ProgressView().accessibilityLabel("Waiting for Claude") }
+                if let undo, !arranging {
+                    Button("Undo") {
+                        setItems(undo.items, layout: undo.layout)
+                        self.undo = nil
+                        claudeNote = ""
+                    }
+                    .accessibilityIdentifier("autoArrangeUndo")
+                }
+            }
+            if !hasKey {
+                Text("Save a Claude API key (sparkles button) to use Auto-arrange.").font(.caption).foregroundStyle(.secondary)
+            } else if !claudeNote.isEmpty {
+                Text(claudeNote).font(.caption)
+            }
+        }
+    }
+
+    private func autoArrange() async {
+        guard let key = APIKeyStore.load() else { hasKey = false; return }
+        arranging = true
+        defer { arranging = false }
+        let snapshot = (items: items, layout: layout) // what Claude sees; the picker and preview are disabled meanwhile
+        let keepCount = keepBest || items.count > 12 ? min(keep, items.count) : nil
+        do {
+            let request = try arrangeRequest(items: snapshot.items, aspect: aspect, instruction: instruction, keep: keepCount, apiKey: key)
+            let arrangement = try await requestArrangement(request)
+            let arranged = try applying(arrangement, to: snapshot.items, keep: keepCount)
+            undo = snapshot
+            setItems(arranged.items, layout: arranged.layout)
+            claudeNote = arrangement.reason
+        } catch {
+            claudeNote = error.localizedDescription
+        }
+    }
+
+    private var templateStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(Array(templates.enumerated()), id: \.offset) { i, template in
+                    let isSaved = saved.contains(template)
+                    Button { layout = template } label: {
+                        LayoutOutline(rects: template.rects)
+                            .frame(width: 44 * min(1, aspect.size.width / aspect.size.height), height: 44)
+                            .padding(4)
+                            .background(layout == template ? Color.accentColor.opacity(0.3) : .clear, in: .rect(cornerRadius: 6))
+                            .overlay(alignment: .topTrailing) { if isSaved { Image(systemName: "star.fill").font(.system(size: 8)) } }
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        if isSaved {
+                            Button("Delete Template", systemImage: "trash", role: .destructive) {
+                                saved.removeAll { $0 == template }
+                                Layout.setSaved(saved)
+                            }
+                        }
+                    }
+                    .accessibilityLabel("\(isSaved ? "Saved layout" : "Layout") \(i + 1) of \(templates.count)")
+                    .accessibilityAddTraits(layout == template ? .isSelected : [])
+                }
+            }
+        }
+        .accessibilityIdentifier("templateStrip")
+    }
+
+    private func preview(_ layout: Layout) -> some View {
+        GeometryReader { geo in
+            let size = geo.size, rects = layout.rects
+            ZStack(alignment: .topLeading) {
+                Color(cgColor: style.background)
+                ForEach(items.indices, id: \.self) { i in
+                    let cell = cellFrame(rects[i], in: size, gap: style.gap(size.width))
+                    let image = CroppedImage(image: items[i].shown, zoom: items[i].zoom, offset: items[i].offset, size: cell.size)
+                        .clipShape(.rect(cornerRadius: style.radius(size.width)))
+                    image
+                        .offset(x: cell.minX, y: cell.minY)
+                        .onTapGesture { editing = i }
+                        // Long-press and drag onto another cell to swap; edits travel with the item.
+                        .draggable(String(i)) { image.frame(width: min(cell.width, 120), height: min(cell.height, 120)) }
+                        .dropDestination(for: String.self) { values, _ in
+                            guard let j = values.first.flatMap(Int.init), j != i, items.indices.contains(j) else { return false }
+                            items.swapAt(i, j)
+                            return true
+                        }
+                        .accessibilityElement()
+                        .accessibilityLabel("Item \(i + 1), \(items[i].video == nil ? "photo" : "video")")
+                        .accessibilityHint("Opens the editor. Long-press and drag onto another cell to swap.")
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAction { editing = i }
+                        .accessibilityAction(named: "Swap with next cell") { items.swapAt(i, (i + 1) % items.count) }
+                        .accessibilityIdentifier("cell-\(i)")
+                }
+                LayoutDividers(layout: Binding(get: { layout }, set: { self.layout = $0 }), size: size)
+            }
+        }
+        .aspectRatio(aspect.size.width / aspect.size.height, contentMode: .fit)
+    }
+
+    private func load(_ picks: [PhotosPickerItem]) async {
+        guard !picks.isEmpty || !items.isEmpty else { return }
+        status = "Loading…"
+        result = nil
+        var loaded: [CollageItem] = []
+        do {
+            for p in picks { loaded.append(try await loadItem(p)) }
+        } catch {
+            removeFiles(loaded)
+            if !Task.isCancelled { status = "Couldn't load an item: \(error.localizedDescription)" }
+            return
+        }
+        guard !Task.isCancelled else { return removeFiles(loaded) }
+        // shortcut: changing the selection reloads every item and drops its edits; keep edits per item if users re-pick often.
+        removeFiles(items + (undo?.items ?? []))
+        keep = min(6, loaded.count)
+        setItems(loaded, layout: nil)
+        undo = nil
+        claudeNote = ""
+        let stills = picks.indices.filter { picks[$0].supportedContentTypes.contains { $0.conforms(to: .livePhoto) } && !loaded[$0].isLivePhoto }
+        status = !stills.isEmpty ? "Couldn't read the video of Live Photo \(stills.map { "\($0 + 1)" }.joined(separator: ", ")), so it's used as a still."
+            : loaded.count < 2 ? "Choose at least 2 items." : "Tap a cell to edit, long-press to drag and swap, drag the white handles to resize."
+    }
+
+    private func loadItem(_ pick: PhotosPickerItem) async throws -> CollageItem {
+        // A Live Photo is used through its paired video; writing the resource needs no library read access.
+        if let live = try? await pick.loadTransferable(type: PHLivePhoto.self),
+           let resource = PHAssetResource.assetResources(for: live).first(where: { $0.type == .pairedVideo }) {
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
+            let options = PHAssetResourceRequestOptions()
+            options.isNetworkAccessAllowed = true
+            try await PHAssetResourceManager.default().writeData(for: resource, toFile: url, options: options)
+            var item = try await CollageItem(video: url, length: length)
+            item.isLivePhoto = true
+            return item
+        }
+        guard let file = try await pick.loadTransferable(type: PickedFile.self) else { throw CollageError("Unsupported item.") }
+        return UTType(filenameExtension: file.url.pathExtension)?.conforms(to: .movie) == true
+            ? try await CollageItem(video: file.url, length: length) : try CollageItem(still: file.url)
+    }
+
+    /// Renders the collage once; saves it as a Live Photo, or as a plain video.
+    private func export(_ layout: Layout, asVideo: Bool) async {
+        progress = 0
+        result = nil
+        status = "Creating…"
+        let idle = UIApplication.shared.isIdleTimerDisabled
+        UIApplication.shared.isIdleTimerDisabled = true // a long 4K export must not be cut short by auto-lock
+        defer { UIApplication.shared.isIdleTimerDisabled = idle }
+        for url in exported { try? FileManager.default.removeItem(at: url) }
+        exported = []
+        do {
+            let out = try await exportLivePhoto(items: items, rects: layout.rects, canvas: quality.canvas(aspect), style: style, length: length) { p in
+                Task { @MainActor in if progress != nil { progress = p } }
+            }
+            exported = [out.photo, out.video] // Photos copies them; the result view below still reads them
+            if asVideo {
+                _ = try await saveVideo(out.video)
+                status = "Video saved to Photos"
+                for url in exported { try? FileManager.default.removeItem(at: url) }
+                exported = []
+            } else {
+                PHLivePhoto.request(withResourceFileURLs: [out.photo, out.video], placeholderImage: nil, targetSize: .zero,
+                                    contentMode: .aspectFit) { live, _ in
+                    Task { @MainActor in if let live { result = live } }
+                }
+                _ = try await saveLivePhoto(photo: out.photo, video: out.video)
+                status = "Saved to Photos"
+            }
+        } catch {
+            status = Task.isCancelled ? "Error: export stopped because Liveloom left the screen. Keep the app open until it finishes."
+                : "Error: \(error.localizedDescription)"
+        }
+        progress = nil
+    }
+}
+
+/// A picked video or image file, copied out of the picker's temporary location (never decoded here).
+struct PickedFile: Transferable {
+    let url: URL
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .movie, importing: copy)
+        FileRepresentation(importedContentType: .image, importing: copy)
+    }
+
+    private static func copy(_ received: ReceivedTransferredFile) throws -> PickedFile {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "." + received.file.pathExtension)
+        try FileManager.default.copyItem(at: received.file, to: url)
+        return PickedFile(url: url)
+    }
+}
+
+/// Paste, save or remove the Anthropic API key used by Auto-arrange.
+struct ClaudeSettings: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var key = ""
+    @State private var saved = APIKeyStore.load() != nil
+    @State private var message = ""
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    SecureField(saved ? "A key is saved — paste to replace" : "Anthropic API key", text: $key)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("apiKeyField")
+                    Button("Save") {
+                        do {
+                            try APIKeyStore.save(key.trimmingCharacters(in: .whitespacesAndNewlines))
+                            key = ""
+                            saved = true
+                            message = "Key saved on this device."
+                        } catch { message = error.localizedDescription }
+                    }
+                    .disabled(key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("apiKeySave")
+                    if saved {
+                        Button("Remove", role: .destructive) {
+                            APIKeyStore.delete()
+                            saved = false
+                            message = "Key removed."
+                        }
+                    }
+                } footer: {
+                    Text("When you tap Auto-arrange, small previews of the selected photos are sent to Anthropic using your API key. Usage is billed to your Anthropic account.")
+                }
+                if !message.isEmpty { Text(message) }
+            }
+            .navigationTitle("Claude")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button("Done") { dismiss() } }
+        }
+    }
+}
+
+struct LivePhotoView: UIViewRepresentable {
+    let livePhoto: PHLivePhoto
+
+    func makeUIView(context: Context) -> PHLivePhotoView {
+        let view = PHLivePhotoView()
+        view.contentMode = .scaleAspectFit
+        return view
+    }
+
+    func updateUIView(_ view: PHLivePhotoView, context: Context) {
+        guard view.livePhoto !== livePhoto else { return }
+        view.livePhoto = livePhoto
+        view.startPlayback(with: .hint)
+    }
+}

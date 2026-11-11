@@ -1,0 +1,73 @@
+name: Liveloom
+options:
+  bundleIdPrefix: com.kleash
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+targets:
+  Liveloom:
+    type: application
+    platform: iOS
+    sources: [Liveloom]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.kleash.liveloom
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: YES
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        INFOPLIST_KEY_CFBundleDisplayName: Liveloom
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription: Liveloom saves the collages you make to your photo library, as a Live Photo or a video.
+      configs:
+        # Only the hosted unit tests read saved collages back, so the App Store (Release) build asks just to add photos.
+        Debug:
+          INFOPLIST_KEY_NSPhotoLibraryUsageDescription: Liveloom reads back a collage it saved to check that it was stored correctly.
+  LiveloomTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - LiveloomTests
+      - path: Fixtures
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - target: Liveloom
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.kleash.liveloom.tests
+  LiveloomUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [LiveloomUITests]
+    dependencies:
+      - target: Liveloom
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.kleash.liveloom.uitests
+        TEST_TARGET_NAME: Liveloom
+schemes:
+  Liveloom:
+    build:
+      targets:
+        Liveloom: all
+        LiveloomTests: [test]
+    test:
+      targets: [LiveloomTests]
+  LiveloomUI:
+    build:
+      targets:
+        Liveloom: all
+        LiveloomUITests: [test]
+    test:
+      targets: [LiveloomUITests]
