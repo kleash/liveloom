@@ -39,6 +39,7 @@ struct ContentView: View {
     @State private var showDrafts = false
     @State private var exportTask: Task<Void, Never>?
     @State private var loading: [(kind: String, item: CollageItem?)] = [] // the picks being loaded, each item set once ready
+    @State private var loadingAdds = false // `loading` holds only picks being added; the collage stays on screen
     @State private var stage = "" // the export stage, from the exporter
     @State private var proxies: [UUID: URL] = [:] // small upright copies of clips, by item id, for the moving preview
     @Environment(\.scenePhase) private var scenePhase
@@ -48,9 +49,10 @@ struct ContentView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    // The shared library only gives picks their asset identifiers; reading assets still needs no permission.
                     PhotosPicker(selection: $selection, maxSelectionCount: 30, selectionBehavior: .ordered,
-                                 matching: .any(of: [.images, .videos, .livePhotos])) {
-                        Label(items.isEmpty ? "Choose Photos" : "Change Photos", systemImage: "photo.on.rectangle.angled")
+                                 matching: .any(of: [.images, .videos, .livePhotos]), photoLibrary: .shared()) {
+                        Label(items.isEmpty ? "Choose Photos" : "Add or Change Photos", systemImage: "photo.on.rectangle.angled")
                     }
                     .buttonStyle(.bordered)
                     .accessibilityHint("Pick 2 to 12 items, or up to 30 for Claude to choose from; the pick order is the cell order.")
@@ -60,12 +62,14 @@ struct ContentView: View {
                     if !loading.isEmpty {
                         LoadingView(kinds: loading.map(\.kind), items: loading.map(\.item), layout: loadingLayout,
                                     aspect: aspect.size.width / aspect.size.height, style: style)
-                            .frame(maxHeight: min(max(560, visibleHeight * 0.62), visibleHeight - 32))
-                    } else if items.count > 12 {
+                            .frame(maxHeight: loadingAdds ? 200 : min(max(560, visibleHeight * 0.62), visibleHeight - 32))
+                    }
+                    let showsCollage = loading.isEmpty || loadingAdds // a full reload's loading view stands in for it
+                    if showsCollage, items.count > 12 {
                         Text(hasKey ? "Tap Auto-arrange to keep the best \(keep) of \(items.count)." : "Select up to 12, or save a Claude key to pick the best automatically.")
                             .multilineTextAlignment(.center)
                         autoArrangeControls
-                    } else if let layout, items.count >= 2, layout.cellCount == items.count {
+                    } else if showsCollage, let layout, items.count >= 2, layout.cellCount == items.count {
                         templateStrip
                         HStack {
                             Button("New Template", systemImage: "square.grid.3x3.square") { showCreator = true }
@@ -102,7 +106,7 @@ struct ContentView: View {
                             Text("Claude is arranging your collage").font(.headline).accessibilityIdentifier("arrangingHeadline")
                             TipLine(statuses: ["Sending \(items.count) previews to Claude…", "Waiting for Claude's layout…"])
                         }
-                        preview(layout).frame(maxHeight: min(max(560, visibleHeight * 0.62), visibleHeight - 32)).disabled(arranging)
+                        preview(layout).frame(maxHeight: min(max(560, visibleHeight * 0.62), visibleHeight - 32)).disabled(arranging || !loading.isEmpty)
                         autoArrangeControls
                         HStack {
                             Button { exportTask = Task { await export(layout, as: "Live Photo") } } label: {
@@ -283,12 +287,14 @@ struct ContentView: View {
                     Label("Auto-arrange", systemImage: "sparkles")
                 }
                 .buttonStyle(.bordered)
-                .disabled(!hasKey || items.count < 2 || arranging)
+                .disabled(!hasKey || items.count < 2 || arranging || !loading.isEmpty)
                 .accessibilityHint(hasKey ? "Claude picks the layout, order and crops." : "Save a Claude API key first, with the sparkles button.")
                 .accessibilityIdentifier("autoArrangeButton")
                 if arranging { ProgressView().accessibilityLabel("Waiting for Claude") }
                 if let undo, !arranging {
                     Button("Undo") {
+                        let back = Set(undo.items.map(\.id))
+                        removeFiles(items.filter { !back.contains($0.id) }) // items added since
                         setItems(undo.items, layout: undo.layout)
                         selection = undo.selection
                         loadedSelection = undo.selection
@@ -429,7 +435,12 @@ struct ContentView: View {
     }
 
     private func load(_ picks: [PhotosPickerItem]) async {
-        loading = picks.map { p in
+        // Matched by asset identifier, items still picked stay as they are (edits, place) and only new picks are loaded.
+        let change = items.isEmpty ? nil : selectionChange(current: items.map { pickOf[$0.id]?.itemIdentifier }, picks: picks.map(\.itemIdentifier))
+        let toLoad = change.map { $0.added.map { picks[$0] } } ?? picks
+        let keptIDs = Set((change?.kept ?? []).map { items[$0].id })
+        loadingAdds = change != nil
+        loading = toLoad.map { p in
             (p.supportedContentTypes.contains { $0.conforms(to: .livePhoto) } ? "Live Photo"
                 : p.supportedContentTypes.contains { $0.conforms(to: .movie) } ? "Video" : "Photo", nil)
         }
@@ -438,24 +449,45 @@ struct ContentView: View {
         status = "Loading…"
         let loaded: [CollageItem]
         do {
-            loaded = try await loadInOrder(picks.count, load: { try await loadItem(picks[$0]) },
+            loaded = try await loadInOrder(toLoad.count, load: { try await loadItem(toLoad[$0]) },
                                            ready: { i, item in if !Task.isCancelled { loading[i].item = item } },
                                            discard: { removeFiles([$0]) })
         } catch {
             if !Task.isCancelled { status = "Couldn't load an item: \(error.localizedDescription)" }
             return
         }
-        // shortcut: changing the selection reloads every item and drops its edits; keep edits per item if users re-pick often.
-        removeFiles(items + (undo?.items ?? []))
-        keep = min(6, loaded.count)
-        setItems(loaded, layout: nil)
-        undo = nil
+        for (item, pick) in zip(loaded, toLoad) { pickOf[item.id] = pick }
+        let kept = items.filter { keptIDs.contains($0.id) }
+        if change != nil, loaded.isEmpty, kept.count == items.count {
+            // only the pick order changed; the collage keeps its own order
+        } else if change != nil {
+            // Dropped cells close up as with Remove and new ones join the emptiest bands; Undo goes back to before.
+            let total = kept.count + loaded.count
+            var next = kept + loaded, nextLayout: Layout?
+            if let layout, layout.cellCount == items.count, !kept.isEmpty, total <= 12 {
+                var l = layout
+                for i in items.indices.reversed() where !keptIDs.contains(items[i].id) { l = l.removing(cell: i) }
+                let grown = l.adding(cells: loaded.count)
+                next = kept
+                for (k, at) in grown.at.enumerated().sorted(by: { $0.1 < $1.1 }) { next.insert(loaded[k], at: at) }
+                nextLayout = grown.layout
+            }
+            claudeNote = "\(loaded.count) added, \(items.count - kept.count) removed."
+            setUndo((items, layout, loadedSelection))
+            withAnimation(reduceMotion ? .easeInOut : .spring(duration: 0.6)) { setItems(next, layout: nextLayout) }
+        } else {
+            // shortcut: without asset identifiers (e.g. items opened from a draft) the selection reloads every item and drops its edits.
+            removeFiles(items + (undo?.items ?? []))
+            keep = min(6, loaded.count)
+            setItems(loaded, layout: nil)
+            undo = nil
+            claudeNote = ""
+        }
         loadedSelection = picks
-        pickOf = Dictionary(uniqueKeysWithValues: zip(loaded.map(\.id), picks))
-        claudeNote = ""
-        let stills = picks.indices.filter { picks[$0].supportedContentTypes.contains { $0.conforms(to: .livePhoto) } && !loaded[$0].isLivePhoto }
+        let stillIDs = Set(toLoad.indices.filter { toLoad[$0].supportedContentTypes.contains { $0.conforms(to: .livePhoto) } && !loaded[$0].isLivePhoto }.map { loaded[$0].id })
+        let stills = items.indices.filter { stillIDs.contains(items[$0].id) }
         status = !stills.isEmpty ? "Couldn't read the video of Live Photo \(stills.map { "\($0 + 1)" }.joined(separator: ", ")), so it's used as a still."
-            : loaded.count < 2 ? "Choose at least 2 items." : "Tap a cell to edit, long-press to drag and swap, drag the white handles to resize."
+            : items.count < 2 ? "Choose at least 2 items." : "Tap a cell to edit, long-press to drag and swap, drag the white handles to resize."
     }
 
     private func loadItem(_ pick: PhotosPickerItem) async throws -> CollageItem {

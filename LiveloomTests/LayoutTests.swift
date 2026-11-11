@@ -121,6 +121,50 @@ final class LayoutTests: XCTestCase {
         }
     }
 
+    func testAddingCellsFillsTheEmptiestBandsUpToTwelve() {
+        let l = Layout(bandsAreRows: true, bands: [.init(weight: 2, cells: [1, 3]), .init(weight: 1, cells: [1, 2, 1]), .init(weight: 1, cells: [2, 2])])
+        // Fewest cells first, ties to the last band: band 2 (2 cells, after band 0), then band 0, then band 2 again.
+        let a = l.adding(cells: 3)
+        XCTAssertEqual(a.layout.bands.map(\.cells.count), [3, 3, 4])
+        XCTAssertEqual(a.layout.bands.map(\.weight), [2, 1, 1], "existing bands keep their weights")
+        XCTAssertEqual(Array(a.layout.bands[0].cells.prefix(2)), [1, 3], "existing cells keep their ratio")
+        XCTAssertEqual(Array(a.layout.bands[2].cells.prefix(2)), [2, 2])
+        XCTAssertEqual(a.layout.bands[2].cells[2], 2, "a new cell gets its band's mean weight")
+        // In rects order: the first goes to the end of band 2 (7), the second to the end of band 0 (2, pushing the first to 8), the third after the first (9).
+        XCTAssertEqual(a.at, [8, 2, 9])
+        assertTiling(a.layout.rects, "adding 3")
+        XCTAssertEqual(a.layout.rects[3].width, l.rects[2].width, accuracy: 1e-9, "band 1 is unchanged across")
+        // Every band full: a new band.
+        let full = Layout(bandsAreRows: false, bands: [.init(weight: 1, cells: [1, 1, 1, 1]), .init(weight: 3, cells: [1, 1, 1, 1])])
+        let b = full.adding(cells: 1)
+        XCTAssertEqual(b.layout.bands.map(\.cells.count), [4, 4, 1])
+        XCTAssertEqual(b.layout.bands[2].weight, 2)
+        XCTAssertEqual(b.at, [8])
+        // Never past 12.
+        let c = full.adding(cells: 10)
+        XCTAssertEqual(c.layout.cellCount, 12)
+        XCTAssertEqual(c.at.count, 4)
+        XCTAssertEqual(Set(c.at).count, 4)
+        for n in [2, 5, 9] {
+            for t in Layout.templates(count: n) {
+                let g = t.adding(cells: 3)
+                XCTAssertEqual(g.layout.cellCount, min(12, n + 3))
+                XCTAssert(g.layout.bands.count <= 4 && g.layout.bands.allSatisfy { $0.cells.count <= 4 })
+                assertTiling(g.layout.rects, "n=\(n) adding 3")
+            }
+        }
+    }
+
+    func testSelectionChangeKeepsAddsAndDrops() {
+        let change = selectionChange(current: ["a", "b", "c"], picks: ["c", "d", "a", "e"])
+        XCTAssertEqual(change?.kept, [0, 2])
+        XCTAssertEqual(change?.added, [1, 3])
+        XCTAssertEqual(selectionChange(current: ["a", "b"], picks: ["a", "b"])?.added, [])
+        XCTAssertEqual(selectionChange(current: ["a", "b"], picks: [])?.kept, [])
+        XCTAssertNil(selectionChange(current: ["a", nil], picks: ["a"]), "an item without an identifier means a full reload")
+        XCTAssertNil(selectionChange(current: ["a"], picks: ["a", nil]))
+    }
+
     func testSavedTemplatesRoundTripAndMatchCount() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "LayoutTests"))
         defaults.removePersistentDomain(forName: "LayoutTests")

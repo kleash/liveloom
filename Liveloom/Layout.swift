@@ -92,6 +92,26 @@ struct Layout: Equatable, Codable {
         return l
     }
 
+    /// With `n` more cells, each added to the band with the fewest cells (ties: the last band) or, when every band has 4,
+    /// as a new band; at most 12 cells in all. New cells and bands get their siblings' mean weight, so existing cells keep
+    /// their ratios within their bands. Also returns where each new cell lands in `rects` order, in the order added.
+    func adding(cells n: Int) -> (layout: Layout, at: [Int]) {
+        var l = self, at: [Int] = []
+        for _ in 0..<n where l.cellCount < 12 {
+            let open = l.bands.indices.filter { l.bands[$0].cells.count < 4 }
+            let index: Int
+            if let fewest = open.map({ l.bands[$0].cells.count }).min(), let b = open.last(where: { l.bands[$0].cells.count == fewest }) {
+                l.addCell(b)
+                index = l.bands[...b].reduce(0) { $0 + $1.cells.count } - 1
+            } else {
+                l.addBand()
+                index = l.cellCount - 1
+            }
+            at = at.map { $0 >= index ? $0 + 1 : $0 } + [index]
+        }
+        return (l, at)
+    }
+
     /// The user's saved templates (JSON in UserDefaults).
     static func saved(_ defaults: UserDefaults = .standard) -> [Layout] {
         defaults.data(forKey: "savedTemplates").flatMap { try? JSONDecoder().decode([Layout].self, from: $0) } ?? []
@@ -174,6 +194,14 @@ struct Layout: Equatable, Codable {
         }
         return Array(unique.map { ($0, score($0)) }.sorted { $0.1 < $1.1 }.map(\.0).prefix(limit))
     }
+}
+
+/// How a new picker selection changes the collage, matched by asset identifier: the current items still picked (indices
+/// into `current`) and the picks not yet in the collage (indices into `picks`). Nil when an identifier is missing.
+func selectionChange(current: [String?], picks: [String?]) -> (kept: [Int], added: [Int])? {
+    guard !current.contains(nil), !picks.contains(nil) else { return nil }
+    let picked = Set(picks), have = Set(current)
+    return (current.indices.filter { picked.contains(current[$0]) }, picks.indices.filter { !have.contains(picks[$0]) })
 }
 
 /// Pixel rect for a unit cell in a top-left-origin canvas, inset by half the gap on interior edges only.
