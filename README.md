@@ -30,7 +30,7 @@ or a still photo.
   seconds long; shorter clips loop, HDR clips are tone-mapped. The export shows its current stage, and the result
   opens full screen, playing, with Share.
 - Drafts: save a collage and reopen or delete it later.
-- Optional Auto-arrange with Claude (see below).
+- Optional Auto-arrange and Design with Claude (see below).
 
 ## Requirements
 
@@ -70,12 +70,24 @@ sqlite3 ~/Library/Developer/CoreSimulator/Devices/<udid>/data/Library/TCC/TCC.db
 xcrun simctl boot <udid>
 ```
 
-## Auto-arrange with Claude (optional)
+## Auto-arrange and Design with Claude (optional)
 
 Auto-arrange asks Claude to choose a layout, the order of the items and their crops (and, with "Keep best", which
-items to keep). It uses your own Anthropic API key: paste it in the Claude sheet (sparkles button); it is stored only
-in this device's Keychain. Small previews of the selected items are sent to Anthropic only when you tap
-Auto-arrange. The same key gives caption ideas: "Suggest" in the item editor sends that item's preview.
+items to keep). Design with Claude goes further and designs the whole story from an optional brief ("birthday,
+pastel, playful"): a grid or a free template, the order, crops, filters and colour, captions, a title, emoji and drawn
+stickers with their entrance animations, and the background. Claude only answers with instructions; the app checks
+them and builds the collage with its own controls, so everything stays editable. Type a change request and Refine to
+adjust it (tweaks you made by hand since are taken into account), or Undo to step back through up to 10 designs. Text
+and stickers you placed or edited yourself are kept; Claude's own are replaced on each new design. With more than 12
+items, Design keeps the best 12 at most (the Keep best count).
+
+Both use your own Anthropic API key: paste it in the Claude sheet (sparkles button); it is stored only in this
+device's Keychain. The same key gives caption ideas: "Suggest" in the item editor sends that item's preview.
+
+What is sent, and only when you tap Auto-arrange, Generate, Refine or Suggest: small previews (at most 512 px) of the
+items, the text you typed (instruction, brief or change request), and for Design the current design as settings
+(layout, crops, looks, captions, text and stickers; Generate sends only the text and stickers you placed yourself, so
+Claude leaves room for them). Nothing else: no original files, no location or other metadata.
 
 ## Privacy
 
