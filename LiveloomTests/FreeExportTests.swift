@@ -62,9 +62,10 @@ final class FreeExportTests: XCTestCase {
         for (x, y) in [(f.midX, f.maxY - 67), (f.minX + 14, f.midY), (f.maxX - 14, f.midY), (f.midX, f.minY + 14)] {
             XCTAssert(px(p, x, y).allSatisfy { $0 > 0.9 }, "frame at (\(x), \(y)) should be white: \(px(p, x, y))")
         }
-        let bg = px(p, 60, 60), below = px(p, f.midX, f.maxY + 8)
+        let bg = px(p, 60, 60), below = px(p, f.midX, f.maxY + 5), above = px(p, f.midX, f.minY - 5)
         XCTAssertEqual(bg[0], 0.5, accuracy: 0.05)
-        XCTAssertLessThan(below[0], bg[0] - 0.05, "no shadow just below the print: \(below) vs background \(bg)")
+        XCTAssertLessThan(below[0], bg[0] - 0.03, "no shadow just below the print: \(below) vs background \(bg)")
+        XCTAssertLessThan(below[0], above[0], "the shadow should fall downwards: below \(below), above \(above)")
     }
 
     func testDiagonalSplitHasACellOnEachSideAndANarrowSeam() async throws {

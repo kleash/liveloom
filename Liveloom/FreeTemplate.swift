@@ -162,30 +162,33 @@ private func seeded(_ i: Int, _ salt: Int) -> CGFloat {
 }
 
 /// `n` boxes of aspect `boxAspect` (width / height) in centred rows on a canvas 1 wide and `height` tall (width units),
-/// as large as fits inside `margin`, choosing the column count that gives the largest boxes. With `stagger`, odd rows
-/// hold one box fewer and sit half a box across (a honeycomb), and rows are `rowStep` box heights apart.
+/// as large as fits inside `margin`, choosing the column count that gives the largest boxes. With `stagger`, every other
+/// row holds one box fewer and sits half a box across (a honeycomb), starting with whichever row fills the last one,
+/// and rows are `rowStep` box heights apart.
 private func pack(_ n: Int, height: CGFloat, boxAspect: CGFloat, stagger: Bool = false, rowStep: CGFloat = 1, margin: CGFloat = 0.05) -> [CGRect] {
-    var best: (size: CGFloat, c: Int, counts: [Int])?
+    var best: (size: CGFloat, full: Bool, c: Int, phase: Int, counts: [Int])?
     for c in 1...n {
         let st = stagger && c > 1
-        var counts: [Int] = [], left = n
-        while left > 0 {
-            let cap = st && counts.count % 2 == 1 ? c - 1 : c
-            counts.append(min(cap, left))
-            left -= counts.last!
+        for phase in st ? [0, 1] : [0] {
+            var counts: [Int] = [], left = n, cap = c
+            while left > 0 {
+                cap = st && (counts.count + phase) % 2 == 1 ? c - 1 : c
+                counts.append(min(cap, left))
+                left -= counts.last!
+            }
+            let step = st ? rowStep : 1, full = counts.last == cap
+            let boxH = min((1 - 2 * margin) / (CGFloat(c) * boxAspect), (height - 2 * margin) / (1 + CGFloat(counts.count - 1) * step))
+            if best == nil || boxH > best!.size + 1e-9 || (boxH > best!.size - 1e-9 && full && !best!.full) { best = (boxH, full, c, phase, counts) }
         }
-        let step = st ? rowStep : 1
-        let boxH = min((1 - 2 * margin) / (CGFloat(c) * boxAspect), (height - 2 * margin) / (1 + CGFloat(counts.count - 1) * step))
-        if best == nil || boxH > best!.size + 1e-9 { best = (boxH, c, counts) }
     }
-    let (bh, c, counts) = best!
+    let (bh, _, c, phase, counts) = best!
     let st = stagger && c > 1, step = st ? rowStep : 1, bw = bh * boxAspect
     let y0 = (height - bh * (1 + CGFloat(counts.count - 1) * step)) / 2, x0 = (1 - CGFloat(c) * bw) / 2
     var out: [CGRect] = []
     for (k, count) in counts.enumerated() {
         // Staggered rows keep their slot grid (so neighbouring rows interlock); a short last row is centred within it.
-        let slots = st ? (k % 2 == 1 ? c - 1 : c) : c
-        let shift = st ? (k % 2 == 1 ? 0.5 : 0) + CGFloat((slots - count) / 2) : CGFloat(slots - count) / 2
+        let odd = st && (k + phase) % 2 == 1, slots = odd ? c - 1 : c
+        let shift = st ? (odd ? 0.5 : 0) + CGFloat((slots - count) / 2) : CGFloat(slots - count) / 2
         for j in 0..<count {
             out.append(CGRect(x: x0 + (shift + CGFloat(j)) * bw, y: y0 + CGFloat(k) * step * bh, width: bw, height: bh))
         }
@@ -193,9 +196,10 @@ private func pack(_ n: Int, height: CGFloat, boxAspect: CGFloat, stagger: Bool =
     return out
 }
 
-/// Film or photo-booth strips: up to 4 frames per strip, strips side by side and centred. Boxes in width units.
+/// Film or photo-booth strips: up to 4 frames per strip on a tall canvas (3 on a wider one), at most 3 strips side by
+/// side, centred. Boxes in width units.
 private func strips(_ n: Int, _ h: CGFloat, film: Bool) -> [(box: CGRect, film: Bool)] {
-    let columns = n <= 4 ? 1 : n <= 8 ? 2 : 3
+    let perStrip = h > 1.4 ? 4 : 3, columns = min(3, (n + perStrip - 1) / perStrip)
     let counts = (0..<columns).map { n / columns + ($0 < n % columns ? 1 : 0) }
     let gap: CGFloat = 0.06
     var out: [(CGRect, Bool)] = []
@@ -500,7 +504,8 @@ func decorationImage(_ d: FreeTemplate.Decoration, size: CGSize, over: Bool, sca
             cg.setShadow(offset: CGSize(width: 0, height: 0.02 * s * scale), blur: 0.05 * s * scale, color: UIColor.black.withAlphaComponent(0.35).cgColor)
         }
         (d == .film ? UIColor(white: 0.07, alpha: 1) : UIColor(white: 0.98, alpha: 1)).setFill()
-        UIBezierPath(rect: frame).fill()
+        // Film and booth frames stack edge to edge: a sliver of overlap hides the anti-aliased seam between them.
+        UIBezierPath(rect: d == .film || d == .strip ? frame.insetBy(dx: 0, dy: -0.01 * s) : frame).fill()
         if d == .film {
             cg.setShadow(offset: .zero, blur: 0)
             UIColor(white: 0.95, alpha: 1).setFill()
