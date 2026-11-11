@@ -36,6 +36,8 @@ struct ContentView: View {
     @State private var draftID: UUID? // the open draft; Save Draft updates it
     @State private var showDrafts = false
     @State private var exportTask: Task<Void, Never>?
+    @State private var loading: [(kind: String, item: CollageItem?)] = [] // the picks being loaded, each item set once ready
+    @State private var stage = "" // the export stage, from the exporter
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -51,7 +53,11 @@ struct ContentView: View {
                     .accessibilityIdentifier("pickButton")
                     .disabled(arranging)
 
-                    if items.count > 12 {
+                    if !loading.isEmpty {
+                        LoadingView(kinds: loading.map(\.kind), items: loading.map(\.item), layout: loadingLayout,
+                                    aspect: aspect.size.width / aspect.size.height, style: style)
+                            .frame(maxHeight: min(max(560, visibleHeight * 0.62), visibleHeight - 32))
+                    } else if items.count > 12 {
                         Text(hasKey ? "Tap Auto-arrange to keep the best \(keep) of \(items.count)." : "Select up to 12, or save a Claude key to pick the best automatically.")
                             .multilineTextAlignment(.center)
                         autoArrangeControls
@@ -108,8 +114,14 @@ struct ContentView: View {
                             .disabled(progress != nil)
                             .accessibilityIdentifier("saveDraftButton")
                     }
-                    if let progress { ProgressView(value: progress).accessibilityLabel("Creating") }
-                    Text(status).font(.callout).multilineTextAlignment(.center).accessibilityIdentifier("statusLabel")
+                    if let progress {
+                        ProgressView(value: progress).accessibilityLabel("Creating")
+                        Text(stage).font(.callout).accessibilityIdentifier("exportStage")
+                        TipLine()
+                    }
+                    if loading.isEmpty { // the loading view says it all
+                        Text(status).font(.callout).multilineTextAlignment(.center).accessibilityIdentifier("statusLabel")
+                    }
                     if let result {
                         LivePhotoView(livePhoto: result)
                             .aspectRatio(aspect.size.width / aspect.size.height, contentMode: .fit)
@@ -335,19 +347,31 @@ struct ContentView: View {
         .aspectRatio(aspect.size.width / aspect.size.height, contentMode: .fit)
     }
 
+    /// The grid the loading view fills in: the default template for the pick count (as setItems picks it), else rows of 5.
+    private var loadingLayout: Layout {
+        let n = loading.count
+        return (2...12).contains(n) ? Layout.templates(count: n, saved: saved)[0]
+            : Layout(bandsAreRows: true, bands: stride(from: 0, to: n, by: 5).map { .init(weight: 1, cells: Array(repeating: 1, count: min(5, n - $0))) })
+    }
+
     private func load(_ picks: [PhotosPickerItem]) async {
+        loading = picks.map { p in
+            (p.supportedContentTypes.contains { $0.conforms(to: .livePhoto) } ? "Live Photo"
+                : p.supportedContentTypes.contains { $0.conforms(to: .movie) } ? "Video" : "Photo", nil)
+        }
+        defer { if !Task.isCancelled { loading = [] } } // a cancelled load was replaced; the new one owns `loading`
         guard !picks.isEmpty || !items.isEmpty else { return }
         status = "Loading…"
         result = nil
-        var loaded: [CollageItem] = []
+        let loaded: [CollageItem]
         do {
-            for p in picks { loaded.append(try await loadItem(p)) }
+            loaded = try await loadInOrder(picks.count, load: { try await loadItem(picks[$0]) },
+                                           ready: { i, item in if !Task.isCancelled { loading[i].item = item } },
+                                           discard: { removeFiles([$0]) })
         } catch {
-            removeFiles(loaded)
             if !Task.isCancelled { status = "Couldn't load an item: \(error.localizedDescription)" }
             return
         }
-        guard !Task.isCancelled else { return removeFiles(loaded) }
         // shortcut: changing the selection reloads every item and drops its edits; keep edits per item if users re-pick often.
         removeFiles(items + (undo?.items ?? []))
         keep = min(6, loaded.count)
@@ -379,6 +403,7 @@ struct ContentView: View {
     /// Renders the collage once; saves it as a Live Photo, or as a plain video.
     private func export(_ layout: Layout, asVideo: Bool) async {
         progress = 0
+        stage = ""
         result = nil
         status = "Creating…"
         let idle = UIApplication.shared.isIdleTimerDisabled
@@ -387,9 +412,10 @@ struct ContentView: View {
         for url in exported { try? FileManager.default.removeItem(at: url) }
         exported = []
         do {
-            let out = try await exportLivePhoto(items: items, rects: layout.rects, canvas: quality.canvas(aspect), style: style, length: length) { p in
-                Task { @MainActor in if progress != nil { progress = p } }
+            let out = try await exportLivePhoto(items: items, rects: layout.rects, canvas: quality.canvas(aspect), style: style, length: length) { p, s in
+                Task { @MainActor in if progress != nil { progress = p; stage = s } }
             }
+            stage = "Saving to Photos"
             exported = [out.photo, out.video] // Photos copies them; the result view below still reads them
             if asVideo {
                 _ = try await saveVideo(out.video)
@@ -410,6 +436,42 @@ struct ContentView: View {
         }
         progress = nil
     }
+}
+
+/// Runs `load(0..<count)` at most `width` at a time; `ready` gets each result as it lands, the return keeps index order.
+/// On failure or cancellation every result made so far, or landing after, goes to `discard`, then the error is rethrown.
+@MainActor
+func loadInOrder<T: Sendable>(_ count: Int, width: Int = 4, load: @escaping @Sendable (Int) async throws -> T,
+                              ready: (Int, T) -> Void, discard: (T) -> Void) async throws -> [T] {
+    var results = [T?](repeating: nil, count: count)
+    do {
+        try await withThrowingTaskGroup(of: (Int, T).self) { group in
+            var next = 0
+            func start() {
+                guard next < count else { return }
+                let i = next
+                next += 1
+                _ = group.addTaskUnlessCancelled { (i, try await load(i)) }
+            }
+            for _ in 0..<width { start() }
+            do {
+                while let (i, value) = try await group.next() {
+                    results[i] = value
+                    ready(i, value)
+                    start()
+                }
+            } catch {
+                group.cancelAll()
+                while let late = await group.nextResult() { if case .success((_, let value)) = late { discard(value) } }
+                throw error
+            }
+        }
+        try Task.checkCancellation() // a cancelled group may have left items unstarted
+    } catch {
+        results.compactMap { $0 }.forEach(discard)
+        throw error
+    }
+    return results.map { $0! }
 }
 
 /// A picked video or image file, copied out of the picker's temporary location (never decoded here).

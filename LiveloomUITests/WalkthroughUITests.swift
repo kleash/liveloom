@@ -107,7 +107,18 @@ final class WalkthroughUITests: XCTestCase {
         guard confirm.waitForExistence(timeout: 5) else { return XCTFail("picker confirm not found\n\(app.debugDescription)") }
         XCTAssertTrue(confirm.isEnabled, "picker confirm not enabled")
         confirm.tap()
+        // A burst first, before any query: the picker takes a moment to slide away and loading may take under a second here.
+        for name in ["loading-a", "loading-b", "loading-c"] { shot(name) }
+        // The loading view may already be gone; if it's still there it announces the count as one element.
+        let loadingCount = el("loadingCount")
+        if el("loadingView").exists, loadingCount.exists {
+            XCTAssertTrue(loadingCount.label.hasPrefix("Loading, ") && loadingCount.label.hasSuffix(" of 4 ready"), loadingCount.label)
+            print("LL loading seen: \(loadingCount.label)")
+        } else {
+            print("LL loading view already gone")
+        }
         XCTAssertTrue(el("cell-3").waitForExistence(timeout: 60), "4 cells did not appear")
+        XCTAssertTrue(el("loadingView").waitForNonExistence(timeout: 5), "loading view stayed after the cells appeared")
         XCTAssertFalse(el("cell-4").exists)
         XCTAssertTrue(el("createButton").exists)
         shot("preview-4-cells")
@@ -223,8 +234,15 @@ final class WalkthroughUITests: XCTestCase {
         create.tap()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let status = el("statusLabel")
+        let exportStage = el("exportStage")
+        XCTAssertTrue(exportStage.waitForExistence(timeout: 10), "export stage missing")
+        var stages: [String] = []
         let deadline = Date().addingTimeInterval(180)
         while Date() < deadline && !status.label.contains("Saved") && !status.label.hasPrefix("Error") {
+            if exportStage.exists, !exportStage.label.isEmpty, stages.last != exportStage.label {
+                stages.append(exportStage.label)
+                if stages.count == 1 { reveal(exportStage); shot("export-stage") }
+            }
             for b in ["Allow", "Allow Full Access"] {
                 if springboard.buttons[b].exists { springboard.buttons[b].firstMatch.tap() }
                 if app.alerts.buttons[b].exists { app.alerts.buttons[b].firstMatch.tap() }
@@ -233,6 +251,9 @@ final class WalkthroughUITests: XCTestCase {
             sleep(2)
         }
         XCTAssertEqual(status.label, "Saved to Photos")
+        print("LL export stages: \(stages)")
+        XCTAssertTrue(stages.contains { ["Preparing", "Composing", "Saving"].contains(where: $0.hasPrefix) }, "no export stage shown: \(stages)")
+        XCTAssertFalse(exportStage.exists, "export stage stayed after saving")
         reveal(status)
         shot("created")
 

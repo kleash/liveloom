@@ -367,6 +367,21 @@ final class ExportTests: XCTestCase {
         XCTAssertEqual(asset.mediaType, .video)
     }
 
+    func testExportReportsStages() async throws {
+        let items = [try stillItem(quadrants()), try await CollageItem(video: try await makeVideo([(.green, 1)])),
+                     try await CollageItem(video: try await makeVideo([(.red, 1)]))]
+        nonisolated(unsafe) var stages: [String] = [], last = 0.0, monotonic = true
+        let out = try await exportLivePhoto(items: items, rects: Layout.templates(count: 3)[0].rects, canvas: CanvasAspect.square.size) { p, s in
+            monotonic = monotonic && p >= last
+            last = p
+            if stages.last != s { stages.append(s) }
+        }
+        XCTAssertEqual(stages, ["Preparing photos", "Preparing clip 1 of 2", "Preparing clip 2 of 2", "Composing frames"])
+        XCTAssertTrue(monotonic, "progress went backwards")
+        XCTAssertEqual(last, 1, accuracy: 1e-9)
+        for url in [out.photo, out.video] { try? FileManager.default.removeItem(at: url) }
+    }
+
     // MARK: Quality and length
 
     func test4KExportIsHEVCLivePhoto() async throws {
@@ -578,7 +593,7 @@ final class ExportTests: XCTestCase {
             let start = Date()
             nonisolated(unsafe) var phase1: Double?, diskMB = 0.0, lastProgress = 0.0, monotonic = true
             let run = try await peakFootprint {
-                try await exportLivePhoto(items: items, rects: rects, canvas: canvas, length: length) { p in
+                try await exportLivePhoto(items: items, rects: rects, canvas: canvas, length: length) { p, _ in
                     monotonic = monotonic && p >= lastProgress
                     lastProgress = p
                     if p > 0.5, phase1 == nil { phase1 = Date().timeIntervalSince(start); diskMB = framesDiskMB() }

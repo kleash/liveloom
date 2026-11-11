@@ -131,8 +131,9 @@ func cellLook(_ media: CIImage, _ item: CollageItem, cell: CGRect? = nil) -> CII
 /// Renders the collage into a Live Photo pair: a 30 fps .mov (H.264, or HEVC above 1080 px wide) and a JPEG key photo
 /// of its middle frame, linked by a shared content identifier. `rects` are unit-square cells (see Layout.rects), one per item.
 /// The collage lasts min(`length`, longest clip span); shorter clips loop from their trim start, stills hold (2 s if all stills).
+/// `progress` gets the fraction done and the stage running ("Preparing clip 2 of 6", "Composing frames").
 func exportLivePhoto(items: [CollageItem], rects: [CGRect], canvas: CGSize, style: CollageStyle = CollageStyle(), length: Double = 3,
-                     progress: @escaping (Double) -> Void = { _ in }) async throws -> (photo: URL, video: URL) {
+                     progress: @escaping (Double, String) -> Void = { _, _ in }) async throws -> (photo: URL, video: URL) {
     precondition(items.count == rects.count)
     let id = UUID().uuidString
     let videoURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(id).mov")
@@ -164,17 +165,23 @@ func exportLivePhoto(items: [CollageItem], rects: [CGRect], canvas: CGSize, styl
     let decodeWork = Double(clipFrames.compactMap { $0 }.reduce(0, +))
     let composeWork = Double(frameCount) * 10 * canvas.width * canvas.height / (1080 * 1920)
     let clipShare = decodeWork / (decodeWork + composeWork)
-    var done = 0.0
+    var done = 0.0, clip = 0
+    let clipCount = clipFrames.compactMap { $0 }.count
     var stills: [CIImage?] = Array(repeating: nil, count: items.count)
     for (k, item) in items.enumerated() {
+        let doneSoFar = clipShare * done / max(decodeWork, 1) // decodeWork is 0 (and clipShare 0) only without clips
         if let url = item.still {
+            progress(doneSoFar, "Preparing photos")
             let placed = fillFrame(media: item.turned(item.stillSize), cell: cells[k], zoom: item.zoom, offset: item.offset)
             guard let image = CollageItem.decode(url, maxPixel: min(max(placed.width, placed.height), max(item.stillSize.width, item.stillSize.height)))
             else { throw CollageError("Item \(k + 1) couldn't be decoded.") }
             stills[k] = cellLook(CIImage(cgImage: image), item, cell: cells[k])
         } else if let url = item.video, let count = clipFrames[k] {
+            clip += 1
+            let stage = "Preparing clip \(clip) of \(clipCount)"
+            progress(doneSoFar, stage)
             try await cellFrames(url, item: item, index: k, cell: cells[k], count: count, to: framesDir) { f in
-                progress(clipShare * (done + f * Double(count)) / decodeWork)
+                progress(clipShare * (done + f * Double(count)) / decodeWork, stage)
             }
             done += Double(count)
         }
@@ -262,7 +269,7 @@ func exportLivePhoto(items: [CollageItem], rects: [CGRect], canvas: CGSize, styl
                     throw writer.error ?? CollageError("Couldn't write a frame.")
                 }
             }
-            progress(clipShare + (1 - clipShare) * Double(i + 1) / Double(frameCount))
+            progress(clipShare + (1 - clipShare) * Double(i + 1) / Double(frameCount), "Composing frames")
         }
         videoInput.markAsFinished()
         writer.endSession(atSourceTime: CMTime(value: CMTimeValue(frameCount), timescale: 30))
