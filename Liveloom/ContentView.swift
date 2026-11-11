@@ -1,4 +1,3 @@
-import AVFoundation
 import Photos
 import PhotosUI
 import SwiftUI
@@ -171,7 +170,7 @@ struct ContentView: View {
         .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
             if let i = editing, i < items.count, let layout {
                 let cell = cellFrame(layout.rects[i], in: aspect.size, gap: style.gap(aspect.size.width))
-                ItemEditor(item: $items[i], cellAspect: cell.width / cell.height, maxSpan: length)
+                ItemEditor(item: $items[i], cellAspect: cell.width / cell.height, maxSpan: length, proxy: proxies[items[i].id])
             }
         }
     }
@@ -339,10 +338,7 @@ struct ContentView: View {
                     let item = items[i]
                     let image = CroppedImage(image: item.shown, zoom: item.zoom, offset: item.offset, size: cell.size) {
                         if playing, let proxy = proxies[item.id] {
-                            LoopingPlayer(url: proxy, range: CMTimeRange(start: CMTime(seconds: item.trimStart, preferredTimescale: 600),
-                                                                         end: CMTime(seconds: item.trimEnd, preferredTimescale: 600)),
-                                          look: item, fill: true)
-                                .id(playerKey(item))
+                            LoopingPlayer(url: proxy, range: item.trimRange, look: item, fill: true).id(item.playbackKey)
                         }
                     }
                         .overlay {
@@ -386,11 +382,6 @@ struct ContentView: View {
     /// Clips play in the preview only while nothing else needs the screen or the decoders.
     private var playing: Bool {
         scenePhase == .active && !reduceMotion && progress == nil && editing == nil && !arranging && savedAs == nil && loading.isEmpty
-    }
-
-    /// A new player whenever what it shows changes.
-    private func playerKey(_ item: CollageItem) -> String {
-        "\(item.id) \(item.trimStart) \(item.trimEnd) \(item.quarterTurns) \(item.flipped) \(item.filter ?? "") \(item.brightness) \(item.contrast) \(item.saturation)"
     }
 
     /// Makes missing proxies one at a time and deletes those of items that are gone (Undo still holds its items).

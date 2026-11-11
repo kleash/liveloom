@@ -229,11 +229,15 @@ final class WalkthroughUITests: XCTestCase {
         if trim.exists {
             if !trim.isHittable { app.swipeUp() }
             let v = trim.value as? String
-            trim.adjust(toNormalizedSliderPosition: 0.5)
+            // The handles sit on a filmstrip; drag the start handle toward the middle as a user would.
+            let handle = trim.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            handle.press(forDuration: 0.05, thenDragTo: handle.withOffset(CGVector(dx: window.width * 0.4, dy: 0)))
             // A clip of 0.5 s or less is already at the minimum trim, so its start can't move.
             let end = Double((el("trimEnd").value as? String ?? "").split(separator: " ").first ?? "") ?? 0
             if end > 0.6 { XCTAssertNotEqual(trim.value as? String, v, "trimStart didn't move") }
             print("LL trim: start \(v ?? "-") -> \(trim.value as? String ?? "-"), end \(end)")
+            XCTAssertTrue(labeled("label == %@", "Cover frame").exists, "cover frame marker missing")
+            XCTAssertTrue(labeled("label ENDSWITH %@", "s selected").exists, "selection length missing")
         }
         shot("editor")
         done.tap()

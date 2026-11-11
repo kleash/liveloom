@@ -108,6 +108,17 @@ struct LoopingPlayer: UIViewRepresentable {
     }
 }
 
+extension CollageItem {
+    var trimRange: CMTimeRange {
+        CMTimeRange(start: CMTime(seconds: trimStart, preferredTimescale: 600), end: CMTime(seconds: trimEnd, preferredTimescale: 600))
+    }
+
+    /// Changes whenever what a player of this item shows changes, so a new one is made.
+    var playbackKey: String {
+        "\(id) \(trimStart) \(trimEnd) \(quarterTurns) \(flipped) \(filter ?? "") \(brightness) \(contrast) \(saturation)"
+    }
+}
+
 /// Applies `item`'s cellLook to every frame of an upright clip (a proxy), at the turned size.
 private func lookComposition(_ url: URL, _ item: CollageItem) async throws -> AVVideoComposition {
     let asset = AVURLAsset(url: url)

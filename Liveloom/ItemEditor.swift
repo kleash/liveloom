@@ -31,11 +31,14 @@ struct ItemEditor: View {
     @Binding var item: CollageItem
     let cellAspect: CGFloat
     var maxSpan: Double = 3 // the collage length
+    var proxy: URL? // the clip's small preview copy, played over the selected range
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var zoomStart: CGFloat? // reset by SwiftUI when a gesture ends or is cancelled
     @GestureState private var offsetStart: CGPoint?
     @State private var handleFrame: UIImage? // frame at the trim handle being dragged
     @State private var frameTask: Task<Void, Never>?
+    @State private var strip: [UIImage] = [] // filmstrip frames across the whole clip
 
     var body: some View {
         NavigationStack {
@@ -44,7 +47,12 @@ struct ItemEditor: View {
                     let size = geo.size.width / geo.size.height > cellAspect
                         ? CGSize(width: geo.size.height * cellAspect, height: geo.size.height)
                         : CGSize(width: geo.size.width, height: geo.size.width / cellAspect)
-                    CroppedImage(image: handleFrame ?? item.shown, zoom: item.zoom, offset: item.offset, size: size)
+                    CroppedImage(image: handleFrame ?? item.shown, zoom: item.zoom, offset: item.offset, size: size) {
+                        // What the Live Photo will contain: the selected range, looping, with the crop and look; a handle drag shows its frame instead.
+                        if handleFrame == nil, !reduceMotion, let proxy {
+                            LoopingPlayer(url: proxy, range: item.trimRange, look: item, fill: true).id(item.playbackKey)
+                        }
+                    }
                         .gesture(cropGesture(size: size))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .accessibilityElement()
@@ -58,24 +66,7 @@ struct ItemEditor: View {
                     VStack(spacing: 16) {
                         adjustments
 
-                        if let url = item.video {
-                            VStack(alignment: .leading) {
-                                Text(String(format: "Trim: %.1f s – %.1f s (%.1f s)", item.trimStart, item.trimEnd, item.trimEnd - item.trimStart))
-                                    .font(.callout.monospacedDigit())
-                                // shortcut: two sliders rather than a two-handle bar over a filmstrip; upgrade if precise trimming matters.
-                                Slider(value: Binding(get: { item.trimStart }, set: { item.setTrimStart($0, maxSpan: maxSpan); showFrame(url, at: item.trimStart) }),
-                                       in: 0...max(item.duration, 0.01)) { Text("Start") } onEditingChanged: { if !$0 { finishTrim(url) } }
-                                    .accessibilityLabel("Trim start")
-                                    .accessibilityValue(String(format: "%.1f seconds", item.trimStart))
-                                    .accessibilityIdentifier("trimStart")
-                                Slider(value: Binding(get: { item.trimEnd }, set: { item.setTrimEnd($0, maxSpan: maxSpan); showFrame(url, at: item.trimEnd) }),
-                                       in: 0...max(item.duration, 0.01)) { Text("End") } onEditingChanged: { if !$0 { finishTrim(url) } }
-                                    .accessibilityLabel("Trim end")
-                                    .accessibilityValue(String(format: "%.1f seconds", item.trimEnd))
-                                    .accessibilityIdentifier("trimEnd")
-                                Text("Between 0.5 and \(Int(maxSpan)) seconds.").font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
+                        if let url = item.video { trimmer(url) }
                     }
                 }
                 .scrollBounceBehavior(.basedOnSize)
@@ -141,10 +132,93 @@ struct ItemEditor: View {
                 })
     }
 
+    /// The clip's frames in a strip, the selection between two yellow handles (the rest dimmed), its times, and the
+    /// cover frame: the middle of the selection, which the Live Photo shows when it isn't playing.
+    private func trimmer(_ url: URL) -> some View {
+        let d = max(item.duration, 0.01)
+        return VStack(alignment: .leading, spacing: 4) {
+            GeometryReader { geo in
+                let w = geo.size.width, x = { (t: Double) in CGFloat(t / d) * w }
+                let cover = x((item.trimStart + item.trimEnd) / 2)
+                ZStack(alignment: .topLeading) {
+                    Text("Cover frame").font(.caption2).foregroundStyle(.secondary).fixedSize()
+                        .position(x: min(max(cover, 34), w - 34), y: 7)
+                    HStack(spacing: 0) {
+                        ForEach(strip.indices, id: \.self) { k in
+                            Image(uiImage: strip[k]).resizable().scaledToFill().frame(width: w / CGFloat(strip.count), height: 48).clipped()
+                        }
+                    }
+                    .frame(width: w, height: 48, alignment: .leading)
+                    .background(.gray.opacity(0.3))
+                    .overlay(alignment: .leading) { Color.black.opacity(0.55).frame(width: x(item.trimStart)) }
+                    .overlay(alignment: .trailing) { Color.black.opacity(0.55).frame(width: w - x(item.trimEnd)) }
+                    .overlay(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: 4).strokeBorder(.yellow, lineWidth: 3)
+                            .frame(width: x(item.trimEnd) - x(item.trimStart)).offset(x: x(item.trimStart))
+                    }
+                    .overlay(alignment: .leading) { Rectangle().fill(.white).frame(width: 2).shadow(radius: 1).offset(x: cover - 1) }
+                    .offset(y: 16)
+                    handle(url, end: false, at: x(item.trimStart), width: w, duration: d)
+                    handle(url, end: true, at: x(item.trimEnd), width: w, duration: d)
+                }
+                .coordinateSpace(name: "trimStrip")
+            }
+            .frame(height: 68)
+            .accessibilityElement(children: .contain)
+            HStack {
+                Text(String(format: "%.1f s", item.trimStart))
+                Spacer()
+                Text(String(format: "%.1f s selected", item.trimEnd - item.trimStart)).bold()
+                Spacer()
+                Text(String(format: "%.1f s", item.trimEnd))
+            }
+            .font(.caption.monospacedDigit())
+            Text("Drag the yellow handles: between 0.5 and \(Int(maxSpan)) seconds play in the Live Photo.").font(.caption).foregroundStyle(.secondary)
+        }
+        .task(id: url) { strip = await filmstrip(proxy ?? url) }
+    }
+
+    private func handle(_ url: URL, end: Bool, at x: CGFloat, width: CGFloat, duration: Double) -> some View {
+        let value = Binding(get: { end ? item.trimEnd : item.trimStart }, set: { t in
+            if end { item.setTrimEnd(t, maxSpan: maxSpan) } else { item.setTrimStart(t, maxSpan: maxSpan) }
+            showFrame(url, at: end ? item.trimEnd : item.trimStart)
+        })
+        return RoundedRectangle(cornerRadius: 3).fill(.yellow)
+            .overlay { Image(systemName: end ? "chevron.compact.right" : "chevron.compact.left").foregroundStyle(.black) }
+            .frame(width: 16, height: 56)
+            .contentShape(Rectangle().inset(by: -12))
+            .offset(x: x - 8, y: 12)
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("trimStrip"))
+                .onChanged { v in value.wrappedValue = Double(min(max(v.location.x, 0), width) / width) * duration }
+                .onEnded { _ in finishTrim(url) })
+            // To VoiceOver and UI tests each handle is a slider over the clip.
+            .accessibilityRepresentation {
+                Slider(value: value, in: 0...duration) { Text(end ? "End" : "Start") } onEditingChanged: { if !$0 { finishTrim(url) } }
+            }
+            .accessibilityLabel(end ? "Trim end" : "Trim start")
+            .accessibilityValue(String(format: "%.1f seconds", end ? item.trimEnd : item.trimStart))
+            .accessibilityIdentifier(end ? "trimEnd" : "trimStart")
+    }
+
+    /// Ten frames spread over the clip.
+    private func filmstrip(_ url: URL) async -> [UIImage] {
+        var frames: [UIImage] = []
+        for k in 0..<10 {
+            guard let image = try? await CollageItem.frame(of: url, at: item.duration * (Double(k) + 0.5) / 10) else { continue }
+            frames.append(image)
+        }
+        return frames
+    }
+
+    /// The frame at a handle, through the item's look, so a drag scrubs what the Live Photo will show.
     private func showFrame(_ url: URL, at seconds: Double) {
         frameTask?.cancel()
         frameTask = Task {
-            if let image = try? await CollageItem.frame(of: url, at: seconds), !Task.isCancelled { handleFrame = image }
+            guard let image = try? await CollageItem.frame(of: url, at: seconds), !Task.isCancelled else { return }
+            var look = item
+            look.thumb = image
+            look.refreshPreview()
+            handleFrame = look.shown
         }
     }
 
