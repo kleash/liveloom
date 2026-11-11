@@ -218,4 +218,35 @@ final class LayoutTests: XCTestCase {
             XCTAssertEqual(item.trimEnd - item.trimStart, 0.5, accuracy: 1e-9, "minimum span stays 0.5 s")
         }
     }
+
+    /// Swap from the editor: the two items trade cells with their edits; a tap on the same cell, or out of range, is no swap.
+    func testSwapPickExchangesTwoItemsWithTheirEdits() throws {
+        var items = try (0..<6).map { _ in try stillItem(CIImage(color: .red).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 8))) }
+        items[0].zoom = 3
+        items[5].caption.text = "six"
+        let out = try XCTUnwrap(swapped(items, 0, 5))
+        XCTAssertEqual(out.map(\.id), [items[5].id] + items[1...4].map(\.id) + [items[0].id])
+        XCTAssertEqual(out[5].zoom, 3)
+        XCTAssertEqual(out[0].caption.text, "six")
+        XCTAssertNil(swapped(items, 2, 2))
+        XCTAssertNil(swapped(items, 2, 6))
+    }
+
+    /// Replace: the new item takes the cell (same index, so same frame) and the old caption; its crop and look are fresh.
+    func testReplaceKeepsTheCellAndCaptionAndResetsTheCrop() throws {
+        var items = try (0..<3).map { _ in try stillItem(CIImage(color: .red).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 8))) }
+        items[1].zoom = 2.5
+        items[1].offset = CGPoint(x: 0.4, y: -0.3)
+        items[1].filter = photoEffects[0]
+        items[1].brightness = 0.2
+        items[1].caption = Caption(text: "Still dancing", position: .top, look: .darkBar)
+        let new = try stillItem(CIImage(color: .blue).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 12)))
+        let out = replacing(items, at: 1, with: new)
+        XCTAssertEqual(out.map(\.id), [items[0].id, new.id, items[2].id])
+        XCTAssertEqual(out[1].caption, items[1].caption)
+        XCTAssertEqual(out[1].zoom, 1)
+        XCTAssertEqual(out[1].offset, .zero)
+        XCTAssertNil(out[1].filter)
+        XCTAssertEqual(out[1].brightness, 0)
+    }
 }

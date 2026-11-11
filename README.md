@@ -15,7 +15,8 @@ or a still photo.
 - Free templates beyond the grid, by category: Shapes (circles, hearts, arches, honeycomb, blobs), Scrapbook (tilted
   polaroids, taped prints), Splits (diagonal bands, slanted grid, waves) and Film (film strip, photo booth), each
   generated for the number of items, over a solid or gradient background; Arrange moves, resizes and rotates cells.
-- Long-press and drag to swap two cells.
+- Long-press and drag to swap two cells, or Swap in a cell's editor and tap the other cell; Replace in the editor
+  puts another photo or video from Photos in that cell (same place, size and caption). Undo reverts either.
 - Remove an item from its editor (Undo brings it back), or add and drop items in the picker ("Add or Change Photos"):
   the other cells keep their places, sizes and edits, and the layout closes up or grows around them.
 - Text, emoji and drawn stickers (heart, star, arrow, speech bubble, sparkle, tape) over the whole collage: drag,

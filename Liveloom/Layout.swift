@@ -213,6 +213,23 @@ func selectionChange(current: [String?], picks: [String?]) -> (kept: [Int], adde
     return (current.indices.filter { picked.contains(current[$0]) }, picks.indices.filter { !have.contains(picks[$0]) })
 }
 
+/// `items` with `i` and `j` exchanged (each keeps its edits); nil when that isn't a swap.
+func swapped<T>(_ items: [T], _ i: Int, _ j: Int) -> [T]? {
+    guard i != j, items.indices.contains(i), items.indices.contains(j) else { return nil }
+    var out = items
+    out.swapAt(i, j)
+    return out
+}
+
+/// `items` with `new` in place of item `i`: same cell, so same place and size, and it keeps the old item's caption;
+/// crop, trim, filter and colour are the new media's own defaults.
+func replacing(_ items: [CollageItem], at i: Int, with new: CollageItem) -> [CollageItem] {
+    var out = items, new = new
+    new.caption = items[i].caption
+    out[i] = new
+    return out
+}
+
 /// Pixel rect for a unit cell in a top-left-origin canvas, inset by half the gap on interior edges only.
 func cellFrame(_ r: CGRect, in canvas: CGSize, gap: CGFloat) -> CGRect {
     let f = CGRect(x: r.minX * canvas.width, y: r.minY * canvas.height, width: r.width * canvas.width, height: r.height * canvas.height)

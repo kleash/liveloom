@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 /// `image` aspect-filled into `size`, then zoomed and panned (see fillFrame), clipped to the cell.
@@ -47,6 +48,9 @@ struct ItemEditor: View {
     var proxy: URL? // the clip's small preview copy, played over the selected range
     var instruction = "" // the collage's Auto-arrange instruction, also used for caption ideas
     var onRemove: (() -> Void)? // removes the item from the collage; nil (Remove disabled) when only 2 items are left
+    var onSwap: () -> Void = {} // closes the editor and asks for the cell to swap with
+    var onReplace: (PhotosPickerItem) -> Void = { _ in } // puts the picked item in this cell
+    @State private var replacement: PhotosPickerItem?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var zoomStart: CGFloat? // reset by SwiftUI when a gesture ends or is cancelled
@@ -61,6 +65,19 @@ struct ItemEditor: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
+                HStack {
+                    Button("Swap", systemImage: "arrow.left.arrow.right") { onSwap() }
+                        .accessibilityHint("Then tap the cell to swap this one with.")
+                        .accessibilityIdentifier("swapButton")
+                    PhotosPicker(selection: $replacement, matching: .any(of: [.images, .videos, .livePhotos]), photoLibrary: .shared()) {
+                        Label("Replace", systemImage: "photo.badge.arrow.down")
+                    }
+                    .accessibilityHint("Picks another photo or video for this cell.")
+                    .accessibilityIdentifier("replaceButton")
+                }
+                .buttonStyle(.bordered)
+                .font(.callout)
+                .onChange(of: replacement) { if let replacement { onReplace(replacement) } }
                 GeometryReader { geo in
                     let size = geo.size.width / geo.size.height > cellAspect
                         ? CGSize(width: geo.size.height * cellAspect, height: geo.size.height)

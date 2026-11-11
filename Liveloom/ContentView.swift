@@ -21,6 +21,7 @@ struct ContentView: View {
     @State private var aspect = CanvasAspect.story
     @State private var style = CollageStyle()
     @State private var editing: Int?
+    @State private var swapFrom: Int? // Swap from the editor: the cell waiting for the user to tap the one to swap with
     @State private var showCreator = false
     @State private var progress: Double?
     @State private var status = "Choose 2 to 12 photos, Live Photos or videos (up to 30 with a Claude key)."
@@ -143,6 +144,16 @@ struct ContentView: View {
                                 .accessibilityHint("While on, drag, pinch and twist a cell to move, resize and rotate it.")
                                 .accessibilityIdentifier("arrangeToggle")
                         }
+                        if swapFrom != nil {
+                            HStack {
+                                Text("Tap the photo to swap with").font(.callout.bold())
+                                Spacer()
+                                Button("Cancel") { swapFrom = nil }.accessibilityIdentifier("swapCancel")
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .background(.yellow.opacity(0.25), in: .rect(cornerRadius: 8))
+                            .accessibilityIdentifier("swapBanner")
+                        }
                         preview(layout).frame(maxHeight: min(max(560, visibleHeight * 0.62), visibleHeight - 32)).disabled(arranging || !loading.isEmpty)
                         autoArrangeControls
                         HStack {
@@ -232,7 +243,13 @@ struct ContentView: View {
         .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
             if let i = editing, i < items.count, let cell = placedCells(collage, in: aspect.size, style: style).first(where: { $0.item == i })?.photo {
                 ItemEditor(item: $items[i], cellAspect: cell.width / cell.height, maxSpan: length, proxy: proxies[items[i].id], instruction: instruction,
-                           onRemove: items.count > 2 ? { remove(i) } : nil)
+                           onRemove: items.count > 2 ? { remove(i) } : nil,
+                           onSwap: { editing = nil; swapFrom = i },
+                           onReplace: { pick in
+                               editing = nil
+                               let id = items[i].id
+                               Task { await replace(id, with: pick) }
+                           })
             }
         }
     }
@@ -248,6 +265,35 @@ struct ContentView: View {
         rest.remove(at: i)
         withAnimation(reduceMotion ? .easeInOut : .spring(duration: 0.6)) { setItems(rest, layout: layout.removing(cell: i)) }
         claudeNote = "Removed 1 \(item.video == nil ? "photo" : "clip")."
+    }
+
+    /// Swaps cells `i` and `j` (edits travel with the items); Undo swaps them back.
+    private func swap(_ i: Int, _ j: Int) -> Bool {
+        guard let new = swapped(items, i, j) else { return false }
+        setUndo((items, layout, selection, free))
+        items = new
+        return true
+    }
+
+    /// Puts a newly picked item in place of item `id`: same cell and caption, fresh crop, trim and look; the picker
+    /// selection swaps the old pick for the new one. Undo brings the old item back (its files stay while Undo holds it).
+    private func replace(_ id: UUID, with pick: PhotosPickerItem) async {
+        status = "Loading…"
+        do {
+            let new = try await loadItem(pick)
+            guard let i = items.firstIndex(where: { $0.id == id }) else { removeFiles([new]); return }
+            setUndo((items, layout, selection, free))
+            var picks = selection.filter { $0 != pick }
+            if let old = pickOf[id], let k = picks.firstIndex(of: old) { picks[k] = pick } else { picks.append(pick) }
+            pickOf[new.id] = pick
+            selection = picks
+            loadedSelection = picks
+            items = replacing(items, at: i, with: new)
+            claudeNote = "Replaced item \(i + 1)."
+            status = "Tap a cell to edit, long-press to drag and swap, drag the white handles to resize."
+        } catch {
+            status = "Couldn't load that item: \(error.localizedDescription)"
+        }
     }
 
     /// Items that Undo or a design snapshot can still bring back, so their files and proxies stay.
@@ -268,6 +314,7 @@ struct ContentView: View {
 
     private func setItems(_ new: [CollageItem], layout newLayout: Layout?) {
         editing = nil // the editor is bound to an index
+        swapFrom = nil
         items = new
         templates = (2...12).contains(new.count) ? Layout.templates(count: new.count, saved: saved) : []
         layout = newLayout ?? templates.first
@@ -558,22 +605,32 @@ struct ContentView: View {
                             }
                         }
                         .clipShape(CellMask(path: p.mask, origin: cell.origin))
+                        .overlay {
+                            if let from = swapFrom { // every cell numbered, the one being swapped outlined
+                                if from == i { Rectangle().strokeBorder(.yellow, lineWidth: 4) }
+                                Text("\(i + 1)").font(.headline.monospacedDigit()).foregroundStyle(.black)
+                                    .frame(minWidth: 30, minHeight: 30).background(from == i ? .yellow : .white, in: Circle())
+                            }
+                        }
                     PlacedCellView(cell: p) { image }
-                        .onTapGesture { if selectedOverlay != nil { selectedOverlay = nil } else { editing = i } }
+                        .onTapGesture {
+                            if let from = swapFrom {
+                                _ = swap(from, i)
+                                swapFrom = nil
+                            } else if selectedOverlay != nil { selectedOverlay = nil } else { editing = i }
+                        }
                         .modifier(ArrangeGestures(enabled: arrangeOn && free != nil, cell: Binding(get: { free.flatMap { $0.cells.indices.contains(i) ? $0.cells[i] : nil } ?? FreeTemplate.Cell(frame: .zero) },
                                                                                              set: { free?.cells[i] = $0 }), canvas: size))
                         // Long-press and drag onto another cell to swap; edits travel with the item.
                         .modifier(SwapDrag(enabled: !(arrangeOn && free != nil), index: i, preview: image.frame(width: min(cell.width, 120), height: min(cell.height, 120))) { j in
-                            guard j != i, items.indices.contains(j) else { return false }
-                            items.swapAt(i, j)
-                            return true
+                            swap(i, j)
                         })
                         .accessibilityElement()
                         .accessibilityLabel("Item \(i + 1), \(items[i].video == nil ? "photo" : "video")")
                         .accessibilityHint("Opens the editor. Long-press and drag onto another cell to swap.")
                         .accessibilityAddTraits(.isButton)
                         .accessibilityAction { editing = i }
-                        .accessibilityAction(named: "Swap with next cell") { items.swapAt(i, (i + 1) % items.count) }
+                        .accessibilityAction(named: "Swap with next cell") { _ = swap(i, (i + 1) % items.count) }
                         .accessibilityIdentifier("cell-\(i)")
                 }
                 if free == nil { // the grid lies in what the title space leaves
