@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 @main
 struct LiveloomApp: App {
+    init() { removeStaleExportFrames() } // nothing is exporting yet, so any intermediates are a killed export's
     var body: some Scene { WindowGroup { ContentView() } }
 }
 

@@ -703,10 +703,14 @@ final class ExportTests: XCTestCase {
         let codec: AVVideoCodecType = probe.canApply(outputSettings: [AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: 3840, AVVideoHeightKey: 2160], forMediaType: .video) ? .hevc : .h264
         let clip = try await makeVideo([(.red, 5), (.blue, 5)], size: CGSize(width: 3840, height: 2160), codec: codec, look: movingNoise)
         let rects = Layout.templates(count: 12)[0].rects
+        // Only folders this test's exports create count; anything already there belongs to someone else.
+        let tmp = FileManager.default.temporaryDirectory
+        func frameDirs() -> Set<URL> {
+            Set(((try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? []).filter { $0.lastPathComponent.hasSuffix("-frames") })
+        }
+        let preexisting = frameDirs()
         func framesDiskMB() -> Double {
-            let tmp = FileManager.default.temporaryDirectory
-            let dirs = ((try? FileManager.default.contentsOfDirectory(at: tmp, includingPropertiesForKeys: nil)) ?? []).filter { $0.lastPathComponent.hasSuffix("-frames") }
-            return dirs.flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.fileSizeKey])) ?? [] }
+            frameDirs().subtracting(preexisting).flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.fileSizeKey])) ?? [] }
                 .reduce(0) { $0 + Double((try? $1.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) } / 1_048_576
         }
         var peaks: [Double] = []
@@ -739,6 +743,17 @@ final class ExportTests: XCTestCase {
         }
         XCTAssertLessThan(peaks[2], memoryBound4KMB)
         XCTAssertLessThan(peaks[2], peaks[1] + 50, "4K memory grows with collage length")
+    }
+
+    /// Intermediates left by an export that was killed mid-way are swept by the next export.
+    func testStaleExportFramesAreRemovedByTheNextExport() async throws {
+        let stale = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "-frames")
+        try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: true)
+        try Data(count: 1000).write(to: stale.appendingPathComponent("0-0.jpg"))
+        let rects = Layout.templates(count: 2)[0].rects
+        let photo = try await exportPhoto(items: [try stillItem(quadrants()), try stillItem(quadrants())], rects: rects, canvas: CanvasAspect.square.size)
+        defer { try? FileManager.default.removeItem(at: photo) }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path), "stale intermediates were not removed")
     }
 
     func testTwelve48MPStillsStayWithinMemory() async throws {

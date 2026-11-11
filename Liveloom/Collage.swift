@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreImage
 import ImageIO
+import os
 import Photos
 import UIKit
 import UniformTypeIdentifiers
@@ -215,6 +216,19 @@ func exportPhoto(items: [CollageItem], layout: CollageLayout, canvas: CGSize, st
     try await renderCollage(items: items, layout: layout, canvas: canvas, style: style, length: length, overlays: overlays, keyOnly: true, progress: progress).photo
 }
 
+/// The intermediates folders of the exports running in this process.
+private let runningExports = OSAllocatedUnfairLock(initialState: Set<String>())
+
+/// Deletes `<id>-frames` folders in the temporary directory that no running export owns: left by an export that was
+/// killed (app quit or crashed) before its own cleanup ran. Called at launch and at the start of every export.
+func removeStaleExportFrames() {
+    let fm = FileManager.default, running = runningExports.withLock { $0 }
+    for url in (try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
+    where url.lastPathComponent.hasSuffix("-frames") && !running.contains(url.lastPathComponent) {
+        try? fm.removeItem(at: url)
+    }
+}
+
 private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: CGSize, style: CollageStyle, length: Double, overlays: [Overlay], keyOnly: Bool,
                            progress: @escaping (Double, String) -> Void) async throws -> (photo: URL, video: URL?) {
     let placed = placedCells(layout, in: canvas, style: style) // the same description the preview draws
@@ -236,6 +250,9 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
     // disk, so only one decoder (and its 4K buffers) is ever alive and memory doesn't grow with the collage length.
     // shortcut: intermediates are per-frame JPEGs (measured 660 MB for 12 clips x 10 s x 4K, so about 2 GB at 30 s); write one small movie per clip if disk use matters.
     let framesDir = FileManager.default.temporaryDirectory.appendingPathComponent("\(id)-frames")
+    runningExports.withLock { _ = $0.insert(framesDir.lastPathComponent) } // owned before the sweep, so it is never swept
+    defer { runningExports.withLock { _ = $0.remove(framesDir.lastPathComponent) } }
+    removeStaleExportFrames()
     try FileManager.default.createDirectory(at: framesDir, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: framesDir) } // also on failure and cancel
     // Frames on disk per clip; output frame i uses frame i % count, so a shorter clip loops.
