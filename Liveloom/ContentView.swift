@@ -13,7 +13,10 @@ struct ContentView: View {
     @State private var items: [CollageItem] = []
     @State private var templates: [Layout] = [] // saved, then generated, for the current item count
     @State private var saved = Layout.saved()
-    @State private var layout: Layout?
+    @State private var layout: Layout? // the grid; kept for the item count while a free template is shown
+    @State private var free: FreeTemplate? // a free (non-grid) template, drawn instead of `layout` when set
+    @State private var category = TemplateCategory.grid
+    @State private var arrangeOn = false // drag, pinch and twist move a free template's cells
     @State private var aspect = CanvasAspect.story
     @State private var style = CollageStyle()
     @State private var editing: Int?
@@ -28,7 +31,7 @@ struct ContentView: View {
     @State private var keep = 6
     @State private var arranging = false
     @State private var claudeNote = ""
-    @State private var undo: (items: [CollageItem], layout: Layout?, selection: [PhotosPickerItem])?
+    @State private var undo: (items: [CollageItem], layout: Layout?, selection: [PhotosPickerItem], free: FreeTemplate?)?
     @State private var loadedSelection: [PhotosPickerItem] = [] // the picks the items already reflect, so setting `selection` to it doesn't reload
     @State private var pickOf: [UUID: PhotosPickerItem] = [:] // each loaded item's pick, by item id
     @State private var exported: [URL] = [] // the last export's files, kept while the result screen shows them
@@ -74,7 +77,8 @@ struct ContentView: View {
                             .multilineTextAlignment(.center)
                         autoArrangeControls
                     } else if showsCollage, let layout, items.count >= 2, layout.cellCount == items.count {
-                        templateStrip
+                        TemplateChips(category: $category)
+                        if category == .grid { templateStrip } else { freeTemplateStrip }
                         HStack {
                             Button("New Template", systemImage: "square.grid.3x3.square") { showCreator = true }
                                 .accessibilityIdentifier("newTemplateButton")
@@ -86,12 +90,14 @@ struct ContentView: View {
                             } label: { Label("Add", systemImage: "plus.circle") }
                             .accessibilityLabel("Add text or sticker")
                             .accessibilityIdentifier("addOverlayButton")
-                            Spacer()
-                            Button("Save as Template", systemImage: "square.and.arrow.down") {
-                                if !saved.contains(layout) { saved.append(layout); Layout.setSaved(saved) }
-                                status = "Layout saved as a template."
+                            if free == nil { // saved templates are grids only
+                                Spacer()
+                                Button("Save as Template", systemImage: "square.and.arrow.down") {
+                                    if !saved.contains(layout) { saved.append(layout); Layout.setSaved(saved) }
+                                    status = "Layout saved as a template."
+                                }
+                                .accessibilityIdentifier("saveCurrentTemplateButton")
                             }
-                            .accessibilityIdentifier("saveCurrentTemplateButton")
                         }
                         .font(.callout)
                         .lineLimit(1)
@@ -120,18 +126,26 @@ struct ContentView: View {
                             Text("Claude is arranging your collage").font(.headline).accessibilityIdentifier("arrangingHeadline")
                             TipLine(statuses: ["Sending \(items.count) previews to Claude…", "Waiting for Claude's layout…"])
                         }
+                        if free != nil {
+                            Toggle("Arrange", systemImage: "hand.draw", isOn: $arrangeOn)
+                                .toggleStyle(.button)
+                                .font(.callout)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                                .accessibilityHint("While on, drag, pinch and twist a cell to move, resize and rotate it.")
+                                .accessibilityIdentifier("arrangeToggle")
+                        }
                         preview(layout).frame(maxHeight: min(max(560, visibleHeight * 0.62), visibleHeight - 32)).disabled(arranging || !loading.isEmpty)
                         autoArrangeControls
                         HStack {
-                            Button { exportTask = Task { await export(layout, as: "Live Photo") } } label: {
+                            Button { exportTask = Task { await export(as: "Live Photo") } } label: {
                                 Label("Create Live Photo", systemImage: "livephoto").lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.borderedProminent)
                             .accessibilityIdentifier("createButton")
                             Menu {
-                                Button("Save as Video", systemImage: "video") { exportTask = Task { await export(layout, as: "Video") } }
+                                Button("Save as Video", systemImage: "video") { exportTask = Task { await export(as: "Video") } }
                                     .accessibilityIdentifier("saveVideoButton")
-                                Button("Save as Photo", systemImage: "photo") { exportTask = Task { await export(layout, as: "Photo") } }
+                                Button("Save as Photo", systemImage: "photo") { exportTask = Task { await export(as: "Photo") } }
                                     .accessibilityIdentifier("savePhotoButton")
                             } label: {
                                 Label("More", systemImage: "ellipsis.circle").lineLimit(1)
@@ -187,7 +201,7 @@ struct ContentView: View {
                                 aspect: aspect.size.width / aspect.size.height) { new in
                     saved.append(new)
                     Layout.setSaved(saved)
-                    if new.cellCount == items.count { layout = new }
+                    if new.cellCount == items.count { layout = new; free = nil }
                     status = "Template saved."
                 }
             }
@@ -196,9 +210,10 @@ struct ContentView: View {
         .task(id: items.map(\.id)) { await makeProxies() }
         .onChange(of: scenePhase) { if scenePhase == .background { exportTask?.cancel() } } // GPU work isn't allowed in the background
         .onChange(of: saved) { templates = Layout.templates(count: items.count, saved: saved) }
+        // shortcut: a new aspect regenerates the free template, dropping Arrange moves; scale them across if users mind.
+        .onChange(of: aspect) { if let f = free, f.aspect != aspect { free = f.regenerated(count: f.cells.count, aspect: aspect) } }
         .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
-            if let i = editing, i < items.count, let layout {
-                let cell = cellFrame(layout.rects[i], in: aspect.size, gap: style.gap(aspect.size.width))
+            if let i = editing, i < items.count, let cell = placedCells(collage, in: aspect.size, style: style).first(where: { $0.item == i })?.photo {
                 ItemEditor(item: $items[i], cellAspect: cell.width / cell.height, maxSpan: length, proxy: proxies[items[i].id], instruction: instruction,
                            onRemove: items.count > 2 ? { remove(i) } : nil)
             }
@@ -209,7 +224,7 @@ struct ContentView: View {
     private func remove(_ i: Int) {
         guard let layout, items.count > 2 else { return }
         let item = items[i]
-        setUndo((items, layout, selection))
+        setUndo((items, layout, selection, free))
         if let pick = pickOf[item.id] { selection.removeAll { $0 == pick } }
         loadedSelection = selection
         var rest = items
@@ -219,7 +234,7 @@ struct ContentView: View {
     }
 
     /// Replaces the Undo snapshot, deleting the files of items that neither it nor the collage still holds.
-    private func setUndo(_ new: (items: [CollageItem], layout: Layout?, selection: [PhotosPickerItem])) {
+    private func setUndo(_ new: (items: [CollageItem], layout: Layout?, selection: [PhotosPickerItem], free: FreeTemplate?)) {
         let kept = Set((items + new.items).map(\.id))
         removeFiles((undo?.items ?? []).filter { !kept.contains($0.id) })
         undo = new
@@ -237,6 +252,13 @@ struct ContentView: View {
         templates = (2...12).contains(new.count) ? Layout.templates(count: new.count, saved: saved) : []
         layout = newLayout ?? templates.first
         keep = min(keep, max(2, min(12, new.count)))
+        // A free template is regenerated for the new count, in its family; each item keeps its own edits.
+        if let f = free, f.cells.count != new.count { free = (2...12).contains(new.count) ? f.regenerated(count: new.count) : nil }
+    }
+
+    /// What the preview and the exports draw.
+    private var collage: CollageLayout {
+        if let free, free.cells.count == items.count { .free(free) } else { .grid(layout?.rects ?? []) }
     }
 
     /// A new length refits every clip's span to it (from the clip's trim start), so the change is visible at once.
@@ -254,7 +276,8 @@ struct ContentView: View {
 
     private func saveCurrentDraft(_ layout: Layout) {
         do {
-            draftID = try saveDraft(id: draftID, items: items, layout: layout, aspect: aspect, style: style, quality: quality, length: length, overlays: overlays)
+            draftID = try saveDraft(id: draftID, items: items, layout: layout, aspect: aspect, style: style, quality: quality, length: length, overlays: overlays,
+                                    template: free)
             status = "Draft saved."
         } catch {
             status = "Couldn't save the draft: \(error.localizedDescription)"
@@ -273,6 +296,8 @@ struct ContentView: View {
             overlays = draft.overlays ?? []
             selectedOverlay = nil
             setItems(loaded, layout: draft.layout)
+            free = draft.template
+            category = draft.template?.family.category ?? .grid
             undo = nil
             claudeNote = ""
             draftID = draft.id
@@ -284,13 +309,21 @@ struct ContentView: View {
 
     private var styleControls: some View {
         VStack(spacing: 4) {
-            LabeledContent("Spacing") {
-                Slider(value: $style.spacing, in: 0...24).accessibilityLabel("Spacing").accessibilityIdentifier("spacingSlider")
+            if let f = free { // spacing and corners are the grid's; a free template's background can be a gradient
+                ColorPicker("Background", selection: Binding(get: { f.backdrop.top }, set: { free?.background[0] = Overlay.hex($0) }), supportsOpacity: false)
+                    .accessibilityIdentifier("backgroundPicker")
+                ColorPicker("Gradient to", selection: Binding(get: { f.backdrop.bottom ?? f.backdrop.top },
+                                                             set: { free?.background = [f.background[0], Overlay.hex($0)] }), supportsOpacity: false)
+                    .accessibilityIdentifier("gradientPicker")
+            } else {
+                LabeledContent("Spacing") {
+                    Slider(value: $style.spacing, in: 0...24).accessibilityLabel("Spacing").accessibilityIdentifier("spacingSlider")
+                }
+                LabeledContent("Corners") {
+                    Slider(value: $style.cornerRadius, in: 0...40).accessibilityLabel("Corner radius").accessibilityIdentifier("cornerSlider")
+                }
+                ColorPicker("Background", selection: $style.background, supportsOpacity: false).accessibilityIdentifier("backgroundPicker")
             }
-            LabeledContent("Corners") {
-                Slider(value: $style.cornerRadius, in: 0...40).accessibilityLabel("Corner radius").accessibilityIdentifier("cornerSlider")
-            }
-            ColorPicker("Background", selection: $style.background, supportsOpacity: false).accessibilityIdentifier("backgroundPicker")
         }
         .font(.callout)
     }
@@ -327,6 +360,7 @@ struct ContentView: View {
                         let back = Set(undo.items.map(\.id))
                         removeFiles(items.filter { !back.contains($0.id) }) // items added since
                         setItems(undo.items, layout: undo.layout)
+                        free = undo.free
                         selection = undo.selection
                         loadedSelection = undo.selection
                         self.undo = nil
@@ -347,14 +381,18 @@ struct ContentView: View {
         guard let key = APIKeyStore.load() else { hasKey = false; return }
         arranging = true
         defer { arranging = false }
-        let snapshot = (items: items, layout: layout, selection: selection) // what Claude sees; the picker and preview are disabled meanwhile
+        let snapshot = (items: items, layout: layout, selection: selection, free: free) // what Claude sees; the picker and preview are disabled meanwhile
         let keepCount = keepBest || items.count > 12 ? min(keep, items.count) : nil
         do {
             let request = try arrangeRequest(items: snapshot.items, aspect: aspect, instruction: instruction, keep: keepCount, apiKey: key)
             let arrangement = try await requestArrangement(request)
             let arranged = try applying(arrangement, to: snapshot.items, keep: keepCount)
             setUndo(snapshot)
-            withAnimation(reduceMotion ? .easeInOut : .spring(duration: 0.6)) { setItems(arranged.items, layout: arranged.layout) }
+            withAnimation(reduceMotion ? .easeInOut : .spring(duration: 0.6)) {
+                setItems(arranged.items, layout: arranged.layout)
+                free = nil // Claude arranges grids
+            }
+            category = .grid
             claudeNote = arrangement.reason
         } catch {
             claudeNote = error.localizedDescription
@@ -366,11 +404,11 @@ struct ContentView: View {
             HStack(spacing: 10) {
                 ForEach(Array(templates.enumerated()), id: \.offset) { i, template in
                     let isSaved = saved.contains(template)
-                    Button { layout = template } label: {
+                    Button { layout = template; free = nil } label: {
                         LayoutOutline(rects: template.rects)
                             .frame(width: 44 * min(1, aspect.size.width / aspect.size.height), height: 44)
                             .padding(4)
-                            .background(layout == template ? Color.accentColor.opacity(0.3) : .clear, in: .rect(cornerRadius: 6))
+                            .background(layout == template && free == nil ? Color.accentColor.opacity(0.3) : .clear, in: .rect(cornerRadius: 6))
                             .overlay(alignment: .topTrailing) { if isSaved { Image(systemName: "star.fill").font(.system(size: 8)) } }
                     }
                     .buttonStyle(.plain)
@@ -383,20 +421,47 @@ struct ContentView: View {
                         }
                     }
                     .accessibilityLabel("\(isSaved ? "Saved layout" : "Layout") \(i + 1) of \(templates.count)")
-                    .accessibilityAddTraits(layout == template ? .isSelected : [])
+                    .accessibilityAddTraits(layout == template && free == nil ? .isSelected : [])
                 }
             }
         }
         .accessibilityIdentifier("templateStrip")
     }
 
+    /// The selected category's free templates, each generated for the current count and canvas.
+    private var freeTemplateStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(category.families, id: \.self) { family in
+                    let selected = free?.family == family
+                    Button {
+                        free = FreeTemplate(family, count: items.count, aspect: aspect)
+                        arrangeOn = false
+                    } label: {
+                        FreeOutline(template: FreeTemplate(family, count: items.count, aspect: aspect))
+                            .frame(width: 44 * min(1, aspect.size.width / aspect.size.height), height: 44)
+                            .padding(4)
+                            .background(selected ? Color.accentColor.opacity(0.3) : .clear, in: .rect(cornerRadius: 6))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(family.title) template")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("freeTemplate-\(family.rawValue)")
+                }
+            }
+        }
+        .accessibilityIdentifier("freeTemplateStrip")
+    }
+
     private func preview(_ layout: Layout) -> some View {
         GeometryReader { geo in
-            let size = geo.size, rects = layout.rects
+            let size = geo.size, collage = collage
+            let placed = placedCells(collage, in: size, style: style) // as the exports place them
+            let backdrop: Backdrop = if case .free(let t) = collage { t.backdrop } else { Backdrop(top: style.background) }
             ZStack(alignment: .topLeading) {
-                Color(cgColor: style.background)
-                ForEach(Array(items.enumerated()), id: \.element.id) { i, _ in
-                    let cell = cellFrame(rects[i], in: size, gap: style.gap(size.width))
+                BackdropView(top: backdrop.top, bottom: backdrop.bottom, size: size)
+                ForEach(placed.filter { items.indices.contains($0.item) }.map { (id: items[$0.item].id, cell: $0) }, id: \.id) { entry in
+                    let p = entry.cell, i = p.item, cell = p.photo
                     let item = items[i]
                     let image = CroppedImage(image: item.shown, zoom: item.zoom, offset: item.offset, size: cell.size) {
                         if playing, let proxy = proxies[item.id] {
@@ -410,17 +475,17 @@ struct ContentView: View {
                                 Shimmer(width: cell.width, delay: (cell.minX / size.width + cell.minY / size.height) / 3)
                             }
                         }
-                        .clipShape(.rect(cornerRadius: style.radius(size.width)))
-                    image
-                        .offset(x: cell.minX, y: cell.minY)
+                        .clipShape(CellMask(path: p.mask, origin: cell.origin))
+                    PlacedCellView(cell: p) { image }
                         .onTapGesture { if selectedOverlay != nil { selectedOverlay = nil } else { editing = i } }
+                        .modifier(ArrangeGestures(enabled: arrangeOn && free != nil, cell: Binding(get: { free.flatMap { $0.cells.indices.contains(i) ? $0.cells[i] : nil } ?? FreeTemplate.Cell(frame: .zero) },
+                                                                                             set: { free?.cells[i] = $0 }), canvas: size))
                         // Long-press and drag onto another cell to swap; edits travel with the item.
-                        .draggable(String(i)) { image.frame(width: min(cell.width, 120), height: min(cell.height, 120)) }
-                        .dropDestination(for: String.self) { values, _ in
-                            guard let j = values.first.flatMap(Int.init), j != i, items.indices.contains(j) else { return false }
+                        .modifier(SwapDrag(enabled: !(arrangeOn && free != nil), index: i, preview: image.frame(width: min(cell.width, 120), height: min(cell.height, 120))) { j in
+                            guard j != i, items.indices.contains(j) else { return false }
                             items.swapAt(i, j)
                             return true
-                        }
+                        })
                         .accessibilityElement()
                         .accessibilityLabel("Item \(i + 1), \(items[i].video == nil ? "photo" : "video")")
                         .accessibilityHint("Opens the editor. Long-press and drag onto another cell to swap.")
@@ -429,7 +494,7 @@ struct ContentView: View {
                         .accessibilityAction(named: "Swap with next cell") { items.swapAt(i, (i + 1) % items.count) }
                         .accessibilityIdentifier("cell-\(i)")
                 }
-                LayoutDividers(layout: Binding(get: { layout }, set: { self.layout = $0 }), size: size)
+                if free == nil { LayoutDividers(layout: Binding(get: { layout }, set: { self.layout = $0 }), size: size) }
                 OverlayLayer(overlays: $overlays, selected: $selectedOverlay, size: size, playStart: overlayPlay) { editingOverlay = $0 }
                     .task(id: overlayPlay) { // back to the finished state once every entrance is done
                         guard overlayPlay != nil else { return }
@@ -510,7 +575,7 @@ struct ContentView: View {
                 nextLayout = grown.layout
             }
             claudeNote = "\(loaded.count) added, \(items.count - kept.count) removed."
-            setUndo((items, layout, loadedSelection))
+            setUndo((items, layout, loadedSelection, free))
             withAnimation(reduceMotion ? .easeInOut : .spring(duration: 0.6)) { setItems(next, layout: nextLayout) }
         } else {
             // shortcut: without asset identifiers (e.g. items opened from a draft) the selection reloads every item and drops its edits.
@@ -546,7 +611,7 @@ struct ContentView: View {
 
     /// Renders the collage once; saves it as a Live Photo, or as a plain video.
     /// `kind` is "Live Photo", "Video" or "Photo".
-    private func export(_ layout: Layout, as kind: String) async {
+    private func export(as kind: String) async {
         progress = 0
         stage = ""
         status = "Creating…"
@@ -558,13 +623,13 @@ struct ContentView: View {
         let canvas = quality.canvas(aspect)
         do {
             if kind == "Photo" {
-                let photo = try await exportPhoto(items: items, rects: layout.rects, canvas: canvas, style: style, length: length, overlays: overlays) { report($0, $1) }
+                let photo = try await exportPhoto(items: items, layout: collage, canvas: canvas, style: style, length: length, overlays: overlays) { report($0, $1) }
                 exported = [photo] // Photos copies it; the result screen still reads it
                 stage = "Saving to Photos"
                 _ = try await savePhoto(photo)
                 status = "Photo saved to Photos"
             } else {
-                let out = try await exportLivePhoto(items: items, rects: layout.rects, canvas: canvas, style: style, length: length, overlays: overlays) { report($0, $1) }
+                let out = try await exportLivePhoto(items: items, layout: collage, canvas: canvas, style: style, length: length, overlays: overlays) { report($0, $1) }
                 stage = "Saving to Photos"
                 if kind == "Video" {
                     try? FileManager.default.removeItem(at: out.photo)

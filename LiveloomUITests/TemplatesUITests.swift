@@ -1,0 +1,78 @@
+import XCTest
+
+extension WalkthroughUITests {
+    /// The free templates: each category's chip and a template in it, the editor from a shaped cell, Arrange moving a
+    /// cell, and a Live Photo exported from a scrapbook template. Screenshots go where the walkthrough's go.
+    @objc func testTemplates() throws {
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
+        addUIInterruptionMonitor(withDescription: "Photos") { alert in
+            for b in ["Allow", "Allow Full Access", "OK"] where alert.buttons[b].exists { alert.buttons[b].firstMatch.tap(); return true }
+            return false
+        }
+        app.launch()
+        XCTAssertTrue(el("pickButton").waitForExistence(timeout: 10))
+        el("pickButton").tap()
+        let photos = app.images.matching(identifier: "PXGGridLayout-Info")
+        guard photos.firstMatch.waitForExistence(timeout: 60) else { return XCTFail("picker photos not found") }
+        for i in 0..<4 { photos.element(boundBy: i).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        let confirm = app.buttons.matching(NSPredicate(format: "label IN %@ OR identifier IN %@", ["Done", "Add"], ["Done", "Add"])).firstMatch
+        guard confirm.waitForExistence(timeout: 5) else { return XCTFail("picker confirm not found") }
+        confirm.tap()
+        XCTAssertTrue(el("cell-3").waitForExistence(timeout: 60), "4 cells did not appear")
+
+        // Each category, then a template in it; Grid still lists the band layouts.
+        let picks = [("Shapes", "hearts"), ("Splits", "waveSplit"), ("Film", "filmStrip"), ("Scrapbook", "polaroidScatter")]
+        for (category, family) in picks {
+            let chip = el("templateCategory-\(category)")
+            reveal(chip)
+            chip.tap()
+            XCTAssertTrue(chip.isSelected, "\(category) chip not selected")
+            let thumb = el("freeTemplate-\(family)")
+            XCTAssertTrue(thumb.waitForExistence(timeout: 5), "\(family) thumbnail missing")
+            let before = frames()
+            thumb.tap()
+            XCTAssertTrue(thumb.isSelected, "\(family) not selected")
+            XCTAssertNotEqual(frames(), before, "\(family) didn't change the cells")
+            XCTAssertFalse(el("spacingSlider").exists, "spacing applies only to grids")
+            XCTAssertFalse(el("saveCurrentTemplateButton").exists, "Save as Template is for grids")
+            XCTAssertTrue(el("gradientPicker").exists, "gradient colour missing")
+            reveal(el("cell-0"))
+            shot("template-\(category.lowercased())-\(family)")
+        }
+        el("templateCategory-Grid").tap()
+        XCTAssertTrue(labeled("label BEGINSWITH %@", "Layout 1 of").waitForExistence(timeout: 5), "grid templates missing")
+        shot("template-grid-chips")
+
+        // A shaped cell opens the editor as before.
+        el("templateCategory-Shapes").tap()
+        el("freeTemplate-honeycomb").tap()
+        let cell0 = el("cell-0"), cell1 = el("cell-1")
+        reveal(cell0)
+        cell0.tap()
+        let done = el("editorDone")
+        XCTAssertTrue(done.waitForExistence(timeout: 5), "editor didn't open from a hexagon")
+        shot("template-editor")
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+
+        // Arrange: drag a cell to move it; off again, a long-press swap still works.
+        let arrange = el("arrangeToggle")
+        reveal(arrange)
+        arrange.tap()
+        reveal(cell1)
+        let before = cell1.frame
+        let grab = cell1.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        grab.press(forDuration: 0.1, thenDragTo: grab.withOffset(CGVector(dx: 50, dy: 40)))
+        XCTAssertNotEqual(cell1.frame, before, "Arrange drag didn't move the cell")
+        shot("template-arranged")
+        reveal(arrange)
+        arrange.tap()
+        XCTAssertFalse(arrange.isSelected, "Arrange stayed on")
+
+        // A Live Photo from a scrapbook template.
+        el("templateCategory-Scrapbook").tap()
+        el("freeTemplate-polaroidStack").tap()
+        createAndCheckResult("scrapbook")
+    }
+}
