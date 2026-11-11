@@ -62,7 +62,7 @@ final class FreeTemplateTests: XCTestCase {
 
     /// The preview places cells in points, the export in pixels: the same description at two scales.
     func testPreviewAndExportUseTheSameMasks() {
-        let preview = CGSize(width: 390, height: 390 * 16 / 9), export = ExportQuality.uhd.canvas(.story), k = export.width / preview.width
+        let preview = CGSize(width: 390, height: 390.0 * 16 / 9), export = ExportQuality.uhd.canvas(.story), k = export.width / preview.width
         for family in [FreeTemplate.Family.hearts, .honeycomb, .waveSplit, .polaroidScatter, .filmStrip] {
             let t = FreeTemplate(family, count: 5, aspect: .story)
             let a = placedCells(.free(t), in: preview, style: CollageStyle()), b = placedCells(.free(t), in: export, style: CollageStyle())
