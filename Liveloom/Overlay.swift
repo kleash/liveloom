@@ -33,12 +33,12 @@ struct Overlay: Codable, Equatable, Identifiable {
         }
     }
 
-    /// The centre height for `place`; with title space there, Header and Footer centre in its band.
-    static func centerY(_ place: Place, titleSpace: TitleSpace = .none) -> CGFloat {
+    /// The centre height for `place`; with title space (bands `size` tall) there, Header and Footer centre in its band.
+    static func centerY(_ place: Place, titleSpace: TitleSpace = .none, size: CGFloat = TitleSpace.defaultSize) -> CGFloat {
         switch place {
-        case .header: titleSpace.top > 0 ? titleSpace.top / 2 : 0.12
+        case .header: titleSpace.top(size) > 0 ? titleSpace.top(size) / 2 : 0.12
         case .middle: 0.5
-        case .footer: titleSpace.bottom > 0 ? 1 - titleSpace.bottom / 2 : 0.88
+        case .footer: titleSpace.bottom(size) > 0 ? 1 - titleSpace.bottom(size) / 2 : 0.88
         }
     }
 

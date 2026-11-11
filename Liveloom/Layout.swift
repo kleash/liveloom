@@ -13,13 +13,17 @@ enum CanvasAspect: String, CaseIterable, Codable {
     }
 }
 
-/// Bands of plain backdrop kept free of photos for a title, 14% of the canvas height each: the layout (grid or free
-/// template) is laid out in what is left.
+/// Bands of plain backdrop kept free of photos for a title, each `size` (a fraction of the canvas height) tall: the
+/// layout (grid or free template) is laid out in what is left.
 enum TitleSpace: String, CaseIterable, Codable {
     case none, header, footer, both
 
-    var top: CGFloat { self == .header || self == .both ? 0.14 : 0 }
-    var bottom: CGFloat { self == .footer || self == .both ? 0.14 : 0 }
+    static let sizes: ClosedRange<CGFloat> = 0.05...0.25
+    static let defaultSize: CGFloat = 0.09
+    static let oldSize: CGFloat = 0.14 // drafts and templates saved before the size could be set
+
+    func top(_ size: CGFloat) -> CGFloat { self == .header || self == .both ? size : 0 }
+    func bottom(_ size: CGFloat) -> CGFloat { self == .footer || self == .both ? size : 0 }
 }
 
 /// Export resolution: HD is 1080 px wide (H.264), 4K is 2160 px wide (HEVC).

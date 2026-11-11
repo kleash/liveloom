@@ -52,7 +52,7 @@ final class DesignTests: XCTestCase {
             + #"{"item":2,"zoom":1.5,"offsetX":-0.5,"offsetY":0.25,"filter":"Noir","brightness":0.1,"contrast":1.2,"saturation":0.8,"quarterTurns":1,"flipped":true,"captionText":"Golden hour","captionPosition":"Top","captionSize":"L","captionLook":"Dark bar"},"#
             + item(0) + "," + item(1, filter: "Instant") + "],"
             + #""overlays":["# + layer("text", "Summer days", place: "Footer", animation: "Typewriter") + "," + layer("emoji", "🌞") + "," + layer("shape", "", shape: "star") + "],"
-            + ##""backgroundHex":"#fdf0e0","gradientHex":"","spacing":6,"corners":12,"explanation":"The beach leads.","titleSpace":"none"}"##
+            + ##""backgroundHex":"#fdf0e0","gradientHex":"","spacing":6,"corners":12,"explanation":"The beach leads.","titleSpace":"none","titleSpaceSize":0.09}"##
     }
 
     private var freeDesign: String {
@@ -395,7 +395,7 @@ final class DesignTests: XCTestCase {
         XCTAssertEqual(out.free?.space, .header)
         XCTAssertEqual(out.free?.cells, FreeTemplate(.polaroidScatter, count: 3, aspect: .portrait, titleSpace: .header).cells)
         let title = try XCTUnwrap(out.overlays.first)
-        XCTAssertEqual(title.center.y, 0.07, accuracy: 1e-9)
+        XCTAssertEqual(title.center.y, TitleSpace.defaultSize / 2, accuracy: 1e-9, "no size given: the default band")
         XCTAssertEqual(title.background, .none, "text in title space needs no bar")
         let canvas = CanvasAspect.portrait.size, box = overlaySize(title, width: canvas.width)
         let text = CGRect(x: title.center.x * canvas.width - box.width / 2, y: title.center.y * canvas.height - box.height / 2, width: box.width, height: box.height)
@@ -408,10 +408,34 @@ final class DesignTests: XCTestCase {
         let grid = try applying(try decode(gridDesign.replacingOccurrences(of: #""titleSpace":"none""#, with: #""titleSpace":"both""#)), to: s, aspect: .story)
         XCTAssertEqual(grid.style.titleSpace, .both)
         let cells = placedCells(.grid(grid.layout!.rects), in: CanvasAspect.story.size, style: grid.style)
-        XCTAssertTrue(cells.allSatisfy { $0.frame.minY >= 0.14 * 1920 - 1e-6 && $0.frame.maxY <= 0.86 * 1920 + 1e-6 })
-        XCTAssertEqual(grid.overlays[0].center.y, 0.93, accuracy: 1e-9, "Footer centres in the footer band")
+        XCTAssertTrue(cells.allSatisfy { $0.frame.minY >= 0.09 * 1920 - 1e-6 && $0.frame.maxY <= 0.91 * 1920 + 1e-6 })
+        XCTAssertEqual(grid.overlays[0].center.y, 1 - 0.045, accuracy: 1e-9, "Footer centres in the footer band")
         let odd = try applying(try decode(gridDesign.replacingOccurrences(of: #""titleSpace":"none""#, with: #""titleSpace":"sidebar""#)), to: s, aspect: .story)
         XCTAssertEqual(odd.style.titleSpace, .none)
+    }
+
+    /// Title space size: described with its range, applied (clamped) to the style, the free template and the title.
+    func testTitleSpaceSizeIsDescribedClampedAndApplied() throws {
+        let body = try body(try designRequest(try state(3), aspect: .story, brief: "", apiKey: key))
+        let system = try XCTUnwrap(body["system"] as? String)
+        for phrase in ["\"titleSpaceSize\"", "from 0.05 to 0.25", "Size it to the title you write"] { XCTAssertTrue(system.contains(phrase), phrase) }
+        let schema = try XCTUnwrap(((body["output_config"] as? [String: Any])?["format"] as? [String: Any])?["schema"] as? [String: Any])
+        XCTAssertEqual((schema["properties"] as? [String: [String: Any]])?["titleSpaceSize"]?["type"] as? String, "number")
+        XCTAssertTrue((schema["required"] as? [String] ?? []).contains("titleSpaceSize"))
+
+        let s = try state(3)
+        func applied(_ size: Double) throws -> DesignState {
+            try applying(try decode(freeDesign.replacingOccurrences(of: #""explanation":"Pastel scrapbook."}"#,
+                                                                    with: #""explanation":"Pastel scrapbook.","titleSpace":"header","titleSpaceSize":\#(size)}"#)), to: s, aspect: .story)
+        }
+        let out = try applied(0.12)
+        XCTAssertEqual(out.style.titleSpaceSize, 0.12, accuracy: 1e-9)
+        XCTAssertEqual(out.free?.spaceSize ?? 0, 0.12, accuracy: 1e-9)
+        XCTAssertEqual(out.overlays[0].center.y, 0.06, accuracy: 1e-9, "Header centres in the band")
+        XCTAssertEqual(design(of: out).titleSpaceSize ?? 0, 0.12, accuracy: 1e-9)
+        assertSame(try applying(design(of: out), to: out, aspect: .story), out)
+        XCTAssertEqual(try applied(0.9).style.titleSpaceSize, 0.25, accuracy: 1e-9)
+        XCTAssertEqual(try applied(-1).style.titleSpaceSize, 0.05, accuracy: 1e-9)
     }
 
     /// Bare text centred on a photo gets a bar (dark for light text, light for dark text); on backdrop it stays bare.

@@ -92,7 +92,7 @@ final class FreeTemplateTests: XCTestCase {
         let full = placedCells(.grid(rects), in: canvas, style: style)
         style.titleSpace = .header
         let grid = placedCells(.grid(rects), in: canvas, style: style)
-        XCTAssertLessThan(area(grid), area(full) * 0.9)
+        XCTAssertLessThan(area(grid), area(full) * 0.95)
         let title = Overlay(kind: .text, text: "Phu Quoc with family", background: .light, center: CGPoint(x: 0.5, y: Overlay.centerY(.header, titleSpace: .header)),
                             size: 0.1, rotation: -4)
         let box = overlaySize(title, width: canvas.width)
@@ -106,8 +106,8 @@ final class FreeTemplateTests: XCTestCase {
                 XCTAssertLessThan(area(placed), area(placedCells(.free(FreeTemplate(family, count: 8, aspect: .story)), in: canvas, style: CollageStyle())))
                 for p in placed {
                     let b = rotatedBounds(p)
-                    XCTAssertGreaterThanOrEqual(b.minY, space.top * canvas.height - 1, "\(family) \(space) cell \(p.item) in the header")
-                    XCTAssertLessThanOrEqual(b.maxY, (1 - space.bottom) * canvas.height + 1, "\(family) \(space) cell \(p.item) in the footer")
+                    XCTAssertGreaterThanOrEqual(b.minY, space.top(TitleSpace.defaultSize) * canvas.height - 1, "\(family) \(space) cell \(p.item) in the header")
+                    XCTAssertLessThanOrEqual(b.maxY, (1 - space.bottom(TitleSpace.defaultSize)) * canvas.height + 1, "\(family) \(space) cell \(p.item) in the footer")
                     if space != .footer { XCTAssertFalse(b.intersects(text), "\(family) cell \(p.item) under the title") }
                 }
             }
@@ -117,6 +117,25 @@ final class FreeTemplateTests: XCTestCase {
         XCTAssertEqual(t.regenerated(count: 6).space, .footer)
         XCTAssertEqual(t.regenerated(count: 5, titleSpace: TitleSpace.none), FreeTemplate(.arches, count: 5, aspect: .square, background: t.background))
         XCTAssertNil(FreeTemplate(.arches, count: 5, aspect: .square).titleSpace)
+    }
+
+    /// The band height: grids and free templates leave exactly `size` of the canvas per band, and a template keeps its size.
+    func testTitleSpaceSizeSetsTheBandHeight() {
+        let canvas = CanvasAspect.story.size, rects = Layout.templates(count: 4)[0].rects
+        for size in [TitleSpace.sizes.lowerBound, TitleSpace.defaultSize, TitleSpace.sizes.upperBound] {
+            var style = CollageStyle()
+            style.titleSpace = .both
+            style.titleSpaceSize = size
+            let grid = placedCells(.grid(rects), in: canvas, style: style)
+            XCTAssertEqual(grid.map(\.frame.minY).min()!, size * canvas.height, accuracy: 1e-6)
+            XCTAssertEqual(grid.map(\.frame.maxY).max()!, (1 - size) * canvas.height, accuracy: 1e-6)
+            let t = FreeTemplate(.diagonalBands, count: 4, aspect: .story, titleSpace: .header, titleSpaceSize: size)
+            XCTAssertEqual(t.cells.map(\.frame.minY).min()!, size, accuracy: 1e-9)
+            XCTAssertEqual(t.regenerated(count: 5).spaceSize, size)
+            XCTAssertEqual(Overlay.centerY(.header, titleSpace: .header, size: size), size / 2)
+        }
+        XCTAssertEqual(CollageStyle().titleSpaceSize, 0.09)
+        XCTAssertNil(FreeTemplate(.arches, count: 5, aspect: .square, titleSpaceSize: 0.2).titleSpaceSize, "no title space stores no size")
     }
 
     func testCategoriesCoverEveryFamily() {

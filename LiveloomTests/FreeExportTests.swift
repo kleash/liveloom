@@ -206,12 +206,14 @@ final class FreeExportTests: XCTestCase {
         let layout = Layout.templates(count: 3)[0]
         var style = CollageStyle()
         style.titleSpace = .header
+        style.titleSpaceSize = 0.2
         let id = try saveDraft(items: items, layout: layout, aspect: .portrait, style: style, quality: .hd, length: 3, template: t)
         defer { deleteDraft(id); removeFiles(items) }
         let draft = try XCTUnwrap(loadDrafts().first { $0.id == id })
         XCTAssertEqual(draft.template, t)
         XCTAssertEqual(draft.template?.space, .header)
         XCTAssertEqual(draft.style.titleSpace, .header)
+        XCTAssertEqual(draft.style.titleSpaceSize, 0.2)
         XCTAssertEqual(draft.layout, layout)
         removeFiles(try await openDraft(draft))
 
@@ -219,9 +221,15 @@ final class FreeExportTests: XCTestCase {
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: try JSONEncoder().encode(draft)) as? [String: Any])
         json["template"] = nil
         json["titleSpace"] = nil // nor title space
+        json["titleSpaceSize"] = nil
         let old = try JSONDecoder().decode(Draft.self, from: try JSONSerialization.data(withJSONObject: json))
         XCTAssertNil(old.template)
         XCTAssertEqual(old.style.titleSpace, .none)
+        XCTAssertEqual(old.style.titleSpaceSize, TitleSpace.oldSize, "older drafts keep their 14% bands")
+        // A free template saved before the size could be set has no "titleSpaceSize": it keeps 14%.
+        var oldTemplate = try XCTUnwrap(JSONSerialization.jsonObject(with: try JSONEncoder().encode(FreeTemplate(.hearts, count: 3, aspect: .portrait, titleSpace: .header))) as? [String: Any])
+        oldTemplate["titleSpaceSize"] = nil
+        XCTAssertEqual(try JSONDecoder().decode(FreeTemplate.self, from: try JSONSerialization.data(withJSONObject: oldTemplate)).spaceSize, 0.14)
         let opened = try await openDraft(old)
         defer { removeFiles(opened) }
         XCTAssertEqual(opened.count, 3)

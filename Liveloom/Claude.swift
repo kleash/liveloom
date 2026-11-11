@@ -249,6 +249,7 @@ struct Design: Codable, Equatable {
     var spacing, corners: Double
     var explanation: String
     var titleSpace: String? // a TitleSpace name; absent counts as none
+    var titleSpaceSize: Double? // each band's height as a fraction of the canvas height; absent is the default
 }
 
 /// A filter's short name ("Mono" for CIPhotoEffectMono), "" for none.
@@ -277,7 +278,7 @@ private let designSchema: [String: Any] = {
         "layoutKind": names(["grid", "free"]), "grid": grid, "family": names([""] + FreeTemplate.Family.allCases.map(\.rawValue)),
         "items": ["type": "array", "items": item], "overlays": ["type": "array", "items": layer],
         "backgroundHex": string, "gradientHex": string, "spacing": number, "corners": number, "explanation": string,
-        "titleSpace": names(TitleSpace.allCases.map(\.rawValue)),
+        "titleSpace": names(TitleSpace.allCases.map(\.rawValue)), "titleSpaceSize": number,
     ])
 }()
 
@@ -398,11 +399,16 @@ private let designSystemPrompt: String = {
     to bottom gradient ("" for a solid backdrop). The families:
     \(list(FreeTemplate.Family.allCases) { "\($0.rawValue): \($0.looks) \(photoCounts($0)) Default backdrop \($0.background.joined(separator: " to "))." })
 
-    Title space. "titleSpace" is "none", "header", "footer" or "both": a band of plain backdrop, 14% of the canvas \
-    height, kept free of photos at the top, the bottom or both; the grid or free template is laid out in the rest. \
+    Title space. "titleSpace" is "none", "header", "footer" or "both": a band of plain backdrop kept free of photos at \
+    the top, the bottom or both; the grid or free template is laid out in the rest. "titleSpaceSize" is each band's \
+    height as a fraction of the canvas height, from \(TitleSpace.sizes.lowerBound) to \(TitleSpace.sizes.upperBound) \
+    (both bands are the same height). Size it to the title you write, so the band holds the title with a little \
+    padding and no more: roughly the text's height plus 0.02. A one-line title of "size" s is about \
+    1.25 × s × (canvas width / canvas height) high, so a 0.1 title on 9:16 needs about 0.09, on 1:1 about 0.145. \
     When you add a title, reserve title space for it ("header" or "footer", or "both" for a title and a subtitle) and \
     place the title there with "place" "Header" or "Footer", which centre it in the band; keep it to one line, size \
-    at most 0.08 on 1:1 and 4:5 or 0.11 on 9:16. Without a title, use "none" so the photos get the whole canvas.
+    at most 0.08 on 1:1 and 4:5 or 0.11 on 9:16. Without a title, use "none" so the photos get the whole canvas \
+    ("titleSpaceSize" is then ignored).
 
     Items. "items" has one entry per cell, in cell order (a grid band by band, then cell by cell within each band; a \
     free template in the order above). "item" is the item's number. Every item number from 0 to n-1 must appear exactly \
@@ -520,7 +526,8 @@ func design(of state: DesignState, explanation: String = "") -> Design {
         overlays: state.overlays.filter { $0.byClaude == true }.map(layer),
         backgroundHex: free?.background.first ?? Overlay.hex(state.style.background),
         gradientHex: free.flatMap { $0.background.count > 1 ? $0.background[1] : nil } ?? "",
-        spacing: state.style.spacing, corners: state.style.cornerRadius, explanation: explanation, titleSpace: state.style.titleSpace.rawValue)
+        spacing: state.style.spacing, corners: state.style.cornerRadius, explanation: explanation, titleSpace: state.style.titleSpace.rawValue,
+        titleSpaceSize: state.style.titleSpaceSize)
 }
 
 private func clamp(_ v: Double, _ range: ClosedRange<Double>, _ fallback: Double) -> Double {
@@ -550,7 +557,10 @@ func applying(_ d: Design, to state: DesignState, aspect: CanvasAspect, keep: In
     let n = d.items.count
     var out = state
     let space = TitleSpace(rawValue: d.titleSpace ?? "") ?? .none
+    let range = Double(TitleSpace.sizes.lowerBound)...Double(TitleSpace.sizes.upperBound)
+    let spaceSize = CGFloat(clamp(d.titleSpaceSize ?? TitleSpace.defaultSize, range, TitleSpace.defaultSize))
     out.style.titleSpace = space
+    out.style.titleSpaceSize = spaceSize
     switch d.layoutKind {
     case "grid":
         let bands = d.grid.bands
@@ -568,8 +578,9 @@ func applying(_ d: Design, to state: DesignState, aspect: CanvasAspect, keep: In
     case "free":
         guard let family = FreeTemplate.Family(rawValue: d.family) else { throw CollageError("Claude chose a template the app doesn't have") }
         // The same family keeps its cells, so cells the user moved with Arrange stay where they are.
-        var t = state.free.flatMap { $0.family == family && $0.cells.count == n && $0.aspect == aspect && $0.space == space ? $0 : nil }
-            ?? FreeTemplate(family, count: n, aspect: aspect, titleSpace: space)
+        var t = state.free.flatMap { $0.family == family && $0.cells.count == n && $0.aspect == aspect && $0.space == space
+            && (space == .none || $0.spaceSize == spaceSize) ? $0 : nil }
+            ?? FreeTemplate(family, count: n, aspect: aspect, titleSpace: space, titleSpaceSize: spaceSize)
         t.background = [safeHex(d.backgroundHex) ?? family.background[0]] + (safeHex(d.gradientHex).map { [$0] } ?? [])
         out.free = t
         if state.layout?.cellCount != n { out.layout = Layout.templates(count: n).first }
@@ -600,7 +611,7 @@ func applying(_ d: Design, to state: DesignState, aspect: CanvasAspect, keep: In
         let animation = Overlay.Animation(rawValue: l.animation) ?? .none
         return Overlay(kind: kind, text: text, font: Overlay.Font(rawValue: l.font) ?? .rounded, shape: Overlay.Shape(rawValue: l.shape) ?? .heart,
                        color: safeHex(l.colorHex) ?? "#FFFFFF", background: Overlay.Background(rawValue: l.background) ?? .none,
-                       center: Overlay.Place(rawValue: l.place).map { CGPoint(x: 0.5, y: Overlay.centerY($0, titleSpace: space)) }
+                       center: Overlay.Place(rawValue: l.place).map { CGPoint(x: 0.5, y: Overlay.centerY($0, titleSpace: space, size: spaceSize)) }
                            ?? CGPoint(x: clamp(l.x, 0...1, 0.5), y: clamp(l.y, 0...1, 0.5)),
                        size: clamp(l.size, 0.02...0.6, 0.08), rotation: l.rotation.isFinite ? remainder(l.rotation, 360) : 0,
                        animation: animation == .typewriter && kind != .text ? .none : animation, byClaude: true)

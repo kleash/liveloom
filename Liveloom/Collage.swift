@@ -19,6 +19,7 @@ struct CollageStyle {
     var cornerRadius: CGFloat = 0
     var background: CGColor = UIColor.black.cgColor
     var titleSpace = TitleSpace.none // a free template carries its own (it is generated inside it)
+    var titleSpaceSize = TitleSpace.defaultSize // each band's height, a fraction of the canvas height
     func gap(_ canvasWidth: CGFloat) -> CGFloat { spacing * canvasWidth / 390 }
     func radius(_ canvasWidth: CGFloat) -> CGFloat { cornerRadius * canvasWidth / 390 }
 }

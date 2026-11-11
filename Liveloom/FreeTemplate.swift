@@ -31,15 +31,18 @@ struct FreeTemplate: Codable, Equatable {
     var cells: [Cell]
     var background: [String] // one sRGB hex colour, or two for a top-to-bottom gradient
     var titleSpace: TitleSpace? // the bands it was generated to leave free; nil is none (and older drafts)
+    var titleSpaceSize: CGFloat? // their height; nil without title space, or 14% in templates saved before it could be set
 
     /// `family` laid out for `n` cells on `aspect`, inside what `titleSpace` leaves; deterministic (a fixed seeded
     /// sequence stands in for randomness).
-    init(_ family: Family, count n: Int, aspect: CanvasAspect, background: [String]? = nil, titleSpace: TitleSpace = .none) {
+    init(_ family: Family, count n: Int, aspect: CanvasAspect, background: [String]? = nil, titleSpace: TitleSpace = .none,
+         titleSpaceSize: CGFloat = TitleSpace.defaultSize) {
         self.family = family
         self.aspect = aspect
         self.background = background ?? family.background
         self.titleSpace = titleSpace == .none ? nil : titleSpace
-        let top = titleSpace.top, k = 1 - top - titleSpace.bottom
+        self.titleSpaceSize = titleSpace == .none ? nil : titleSpaceSize
+        let top = titleSpace.top(titleSpaceSize), k = 1 - top - titleSpace.bottom(titleSpaceSize)
         cells = family.cells(n, aspect.size.width / aspect.size.height / k).map { c in
             var c = c
             c.frame = CGRect(x: c.frame.minX, y: top + c.frame.minY * k, width: c.frame.width, height: c.frame.height * k)
@@ -52,10 +55,12 @@ struct FreeTemplate: Codable, Equatable {
     }
 
     var space: TitleSpace { titleSpace ?? .none }
+    var spaceSize: CGFloat { titleSpaceSize ?? TitleSpace.oldSize }
 
     /// The same family for `n` cells (add/remove photos), another canvas or other title space, keeping the background.
-    func regenerated(count n: Int, aspect: CanvasAspect? = nil, titleSpace: TitleSpace? = nil) -> FreeTemplate {
-        FreeTemplate(family, count: n, aspect: aspect ?? self.aspect, background: background, titleSpace: titleSpace ?? space)
+    func regenerated(count n: Int, aspect: CanvasAspect? = nil, titleSpace: TitleSpace? = nil, titleSpaceSize: CGFloat? = nil) -> FreeTemplate {
+        FreeTemplate(family, count: n, aspect: aspect ?? self.aspect, background: background, titleSpace: titleSpace ?? space,
+                     titleSpaceSize: titleSpaceSize ?? spaceSize)
     }
 
     var backdrop: Backdrop {
@@ -417,9 +422,9 @@ func placedCells(_ layout: CollageLayout, in size: CGSize, style: CollageStyle) 
     switch layout {
     case .grid(let rects):
         let gap = style.gap(size.width), radius = style.radius(size.width), ts = style.titleSpace
-        let band = CGSize(width: size.width, height: size.height * (1 - ts.top - ts.bottom)) // what the title space leaves
+        let top = ts.top(style.titleSpaceSize), band = CGSize(width: size.width, height: size.height * (1 - top - ts.bottom(style.titleSpaceSize))) // what the title space leaves
         return rects.enumerated().map { k, r in
-            let f = cellFrame(r, in: band, gap: gap).offsetBy(dx: 0, dy: size.height * ts.top), rad = min(radius, f.width / 2, f.height / 2)
+            let f = cellFrame(r, in: band, gap: gap).offsetBy(dx: 0, dy: size.height * top), rad = min(radius, f.width / 2, f.height / 2)
             return PlacedCell(item: k, frame: f, photo: f, mask: rad > 0 ? CGPath(roundedRect: f, cornerWidth: rad, cornerHeight: rad, transform: nil) : nil,
                               rotation: 0, decoration: .none)
         }

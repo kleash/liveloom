@@ -239,7 +239,8 @@ struct ContentView: View {
         .onChange(of: saved) { templates = Layout.templates(count: items.count, saved: saved) }
         // shortcut: a new aspect regenerates the free template, dropping Arrange moves; scale them across if users mind.
         .onChange(of: aspect) { if let f = free, f.aspect != aspect { free = f.regenerated(count: f.cells.count, aspect: aspect) } }
-        .onChange(of: style.titleSpace) { if let f = free, f.space != style.titleSpace { free = f.regenerated(count: f.cells.count, titleSpace: style.titleSpace) } }
+        .onChange(of: style.titleSpace) { fitTitleSpace() }
+        .onChange(of: style.titleSpaceSize) { fitTitleSpace() } // live while the slider is dragged
         .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
             if let i = editing, i < items.count, let cell = placedCells(collage, in: aspect.size, style: style).first(where: { $0.item == i })?.photo {
                 ItemEditor(item: $items[i], cellAspect: cell.width / cell.height, maxSpan: length, proxy: proxies[items[i].id], instruction: instruction,
@@ -265,6 +266,13 @@ struct ContentView: View {
         rest.remove(at: i)
         withAnimation(reduceMotion ? .easeInOut : .spring(duration: 0.6)) { setItems(rest, layout: layout.removing(cell: i)) }
         claudeNote = "Removed 1 \(item.video == nil ? "photo" : "clip")."
+    }
+
+    /// Regenerates the free template in the style's title space (a grid follows the style by itself).
+    private func fitTitleSpace() {
+        if let f = free, f.space != style.titleSpace || (f.space != .none && f.spaceSize != style.titleSpaceSize) {
+            free = f.regenerated(count: f.cells.count, titleSpace: style.titleSpace, titleSpaceSize: style.titleSpaceSize)
+        }
     }
 
     /// Swaps cells `i` and `j` (edits travel with the items); Undo swaps them back.
@@ -399,6 +407,11 @@ struct ContentView: View {
                 }
                 .accessibilityHint("Keeps a band at the top or bottom free of photos for a title.")
                 .accessibilityIdentifier("titleSpacePicker")
+            }
+            if style.titleSpace != .none {
+                LabeledContent("Title space size") {
+                    Slider(value: $style.titleSpaceSize, in: TitleSpace.sizes).accessibilityLabel("Title space size").accessibilityIdentifier("titleSpaceSize")
+                }
             }
         }
         .font(.callout)
@@ -564,10 +577,10 @@ struct ContentView: View {
                 ForEach(category.families, id: \.self) { family in
                     let selected = free?.family == family
                     Button {
-                        free = FreeTemplate(family, count: items.count, aspect: aspect, titleSpace: style.titleSpace)
+                        free = FreeTemplate(family, count: items.count, aspect: aspect, titleSpace: style.titleSpace, titleSpaceSize: style.titleSpaceSize)
                         arrangeOn = false
                     } label: {
-                        FreeOutline(template: FreeTemplate(family, count: items.count, aspect: aspect, titleSpace: style.titleSpace))
+                        FreeOutline(template: FreeTemplate(family, count: items.count, aspect: aspect, titleSpace: style.titleSpace, titleSpaceSize: style.titleSpaceSize))
                             .frame(width: 44 * min(1, aspect.size.width / aspect.size.height), height: 44)
                             .padding(4)
                             .background(selected ? Color.accentColor.opacity(0.3) : .clear, in: .rect(cornerRadius: 6))
@@ -634,10 +647,11 @@ struct ContentView: View {
                         .accessibilityIdentifier("cell-\(i)")
                 }
                 if free == nil { // the grid lies in what the title space leaves
-                    let ts = style.titleSpace, band = CGSize(width: size.width, height: size.height * (1 - ts.top - ts.bottom))
+                    let ts = style.titleSpace, top = ts.top(style.titleSpaceSize)
+                    let band = CGSize(width: size.width, height: size.height * (1 - top - ts.bottom(style.titleSpaceSize)))
                     ZStack(alignment: .topLeading) { LayoutDividers(layout: Binding(get: { layout }, set: { self.layout = $0 }), size: band) }
                         .frame(width: band.width, height: band.height, alignment: .topLeading)
-                        .offset(y: size.height * ts.top)
+                        .offset(y: size.height * top)
                 }
                 OverlayLayer(overlays: $overlays, selected: $selectedOverlay, size: size, playStart: overlayPlay) { editingOverlay = $0 }
                     .task(id: overlayPlay) { // back to the finished state once every entrance is done
