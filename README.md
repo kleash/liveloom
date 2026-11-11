@@ -12,6 +12,9 @@ or a still photo.
   copies; still under Reduce Motion).
 - Generated layout templates for the number of items, draggable dividers, and your own saved templates (2–12 cells,
   up to 4 bands of up to 4 cells).
+- Free templates beyond the grid, by category: Shapes (circles, hearts, arches, honeycomb, blobs), Scrapbook (tilted
+  polaroids, taped prints), Splits (diagonal bands, slanted grid, waves) and Film (film strip, photo booth), each
+  generated for the number of items, over a solid or gradient background; Arrange moves, resizes and rotates cells.
 - Long-press and drag to swap two cells.
 - Per item: crop (pinch and drag), rotate, flip, filters, brightness, contrast and saturation; a filmstrip trimmer
   for videos and Live Photos that plays the selection and marks the cover frame; a caption (top, middle or bottom;
