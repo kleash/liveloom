@@ -1,19 +1,25 @@
 # Liveloom
 
 Liveloom is an iPhone and iPad app that puts Live Photos, videos and still photos into one collage and saves it as a
-single Live Photo, so apps such as Instagram treat it as a Live Photo. It can also save the collage as a plain video.
+single Live Photo, so apps such as Instagram treat it as a Live Photo. It can also save the collage as a plain video
+or a still photo.
 
 ## Features
 
-- Pick 2–12 Live Photos, videos or stills (up to 30 with Auto-arrange's "Keep best").
+- Pick 2–12 Live Photos, videos or stills (up to 30 with Auto-arrange's "Keep best"). Items load four at a time while
+  the collage's grid fills in, with progress and tips.
+- The preview plays each video and Live Photo cell in place over its trim, with its crop and look (from small preview
+  copies; still under Reduce Motion).
 - Generated layout templates for the number of items, draggable dividers, and your own saved templates (2–12 cells,
   up to 4 bands of up to 4 cells).
 - Long-press and drag to swap two cells.
-- Per item: crop (pinch and drag), rotate, flip, filters, brightness, contrast and saturation; trim for videos and
-  Live Photos.
+- Per item: crop (pinch and drag), rotate, flip, filters, brightness, contrast and saturation; a filmstrip trimmer
+  for videos and Live Photos that plays the selection and marks the cover frame; a caption (top, middle or bottom;
+  S, M or L; three looks), drawn the same in the preview and every export, with optional ideas from Claude.
 - Canvas 9:16, 1:1 or 4:5; spacing, corner radius and background colour.
-- Export as a Live Photo or as a video, in HD or 4K (4K uses HEVC), 3–30 seconds long; shorter clips loop, HDR clips
-  are tone-mapped.
+- Export as a Live Photo, a video or a still photo (the Live Photo's cover frame), in HD or 4K (4K uses HEVC), 3–30
+  seconds long; shorter clips loop, HDR clips are tone-mapped. The export shows its current stage, and the result
+  opens full screen, playing, with Share.
 - Drafts: save a collage and reopen or delete it later.
 - Optional Auto-arrange with Claude (see below).
 
@@ -60,12 +66,12 @@ xcrun simctl boot <udid>
 Auto-arrange asks Claude to choose a layout, the order of the items and their crops (and, with "Keep best", which
 items to keep). It uses your own Anthropic API key: paste it in the Claude sheet (sparkles button); it is stored only
 in this device's Keychain. Small previews of the selected items are sent to Anthropic only when you tap
-Auto-arrange.
+Auto-arrange. The same key gives caption ideas: "Suggest" in the item editor sends that item's preview.
 
 ## Privacy
 
 No accounts, no analytics, no tracking. Your photos and collages stay on the device; the only thing that leaves it
-is the Auto-arrange request described above. Liveloom asks only for permission to add to your photo library.
+is a Claude request described above, and only when you ask for one. Liveloom asks only for permission to add to your photo library.
 
 ## Release
 
