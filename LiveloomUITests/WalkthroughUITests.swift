@@ -123,6 +123,17 @@ final class WalkthroughUITests: XCTestCase {
 
     func frames() -> [CGRect] { (0..<4).map { el("cell-\($0)").frame } }
 
+    /// With the text panel open the whole collage lies in the window, above the panel (and the keyboard, if shown).
+    func assertPreviewAbovePanel(file: StaticString = #filePath, line: UInt = #line) {
+        let cells = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'cell-'")).allElementsBoundByIndex.map(\.frame)
+        guard let first = cells.first else { return XCTFail("no cells over the text panel", file: file, line: line) }
+        let union = cells.reduce(first) { $0.union($1) }, panel = el("textPanel").frame
+        let keyboard = app.keyboards.firstMatch.exists ? app.keyboards.firstMatch.frame.minY : window.maxY
+        print("LL text panel: preview \(union) panel \(panel) keyboard top \(keyboard)")
+        XCTAssertGreaterThanOrEqual(union.minY, window.minY - 1, "preview above the window", file: file, line: line)
+        XCTAssertLessThanOrEqual(union.maxY, min(panel.minY, keyboard) + 1, "preview \(union) under the panel \(panel) or keyboard", file: file, line: line)
+    }
+
     func testWalkthrough() throws {
         continueAfterFailure = true
         XCUIDevice.shared.orientation = .portrait
@@ -239,7 +250,7 @@ final class WalkthroughUITests: XCTestCase {
             XCTAssertTrue(labeled("label == %@", "Cover frame").exists, "cover frame marker missing")
             XCTAssertTrue(labeled("label ENDSWITH %@", "s selected").exists, "selection length missing")
         }
-        // Caption: typed on the cell, placed at the top; ideas need a Claude key
+        // Caption: typed on the cell; ideas need a Claude key. Text style opens the text panel under the whole collage.
         let captionField = el("captionField")
         if captionField.waitForExistence(timeout: 2) {
             for _ in 0..<3 where !captionField.isHittable { app.swipeUp() }
@@ -247,12 +258,16 @@ final class WalkthroughUITests: XCTestCase {
             captionField.typeText("Beach day")
             XCTAssertEqual(captionField.value as? String, "Beach day")
             XCTAssertFalse(el("suggestCaptionButton").isEnabled, "Suggest with Claude should need a saved key")
+            shot("editor")
+            el("captionStyleButton").tap()
+            XCTAssertTrue(done.waitForNonExistence(timeout: 5), "Text style didn't close the editor")
+            XCTAssertTrue(el("textPanel").waitForExistence(timeout: 5), "Text style didn't open the text panel")
             app.buttons["Top"].firstMatch.tap()
             XCTAssertTrue(app.buttons["Top"].firstMatch.isSelected, "caption position not set")
-        } else { XCTFail("caption field missing") }
-        shot("editor")
-        done.tap()
-        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+            assertPreviewAbovePanel()
+            el("textPanelDone").tap()
+            XCTAssertTrue(el("textPanel").waitForNonExistence(timeout: 5))
+        } else { XCTFail("caption field missing"); done.tap() }
 
         // 7. Style sliders and aspect
         for id in ["spacingSlider", "cornerSlider"] {
@@ -344,22 +359,24 @@ final class WalkthroughUITests: XCTestCase {
         done.tap()
         XCTAssertTrue(done.waitForNonExistence(timeout: 5))
 
-        // 8d. Overlays: a text placed with Footer, an emoji and a star; drag the star; select the text and reopen its editor
+        // 8d. Overlays: a text placed with Footer, an emoji and a star; drag the star; tap the text to reopen it
         func addOverlay(_ kind: String) {
             reveal(el("addOverlayButton"))
             el("addOverlayButton").tap()
             XCTAssertTrue(app.buttons[kind].waitForExistence(timeout: 5), "\(kind) missing from Add")
             app.buttons[kind].tap()
-            XCTAssertTrue(el("overlayDone").waitForExistence(timeout: 5), "\(kind) editor didn't open")
+            XCTAssertTrue(el(kind == "Text" ? "textPanelDone" : "overlayDone").waitForExistence(timeout: 5), "\(kind) editor didn't open")
         }
         addOverlay("Text")
-        let overlayText = el("overlayText")
+        let overlayText = el("textPanelText")
         XCTAssertTrue(overlayText.exists)
         overlayText.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
         overlayText.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "Hello there")
         XCTAssertEqual(overlayText.value as? String, "Hello there")
-        for id in ["overlayFont", "overlaySize", "overlayColor", "overlayDelete", "overlayHeader", "overlayMiddle"] { XCTAssertTrue(el(id).exists, "\(id) missing") }
-        el("overlayFooter").tap()
+        assertPreviewAbovePanel()
+        shot("text-panel-typing")
+        for id in ["textPanelFont", "textPanelSize", "textPanelColor", "textPanelDelete", "textPanelHeader", "textPanelMiddle"] { XCTAssertTrue(el(id).exists, "\(id) missing") }
+        el("textPanelFooter").tap()
         XCTAssertFalse(el("overlayPlay").isEnabled, "Play needs an animation")
         el("overlayAnimation").tap()
         XCTAssertTrue(app.buttons["Typewriter"].waitForExistence(timeout: 5), "animation choices missing")
@@ -367,8 +384,8 @@ final class WalkthroughUITests: XCTestCase {
         XCTAssertTrue(el("overlayPlay").isEnabled, "Play stays disabled with an animation")
         el("overlayPlay").tap()
         shot("overlay-text-editor")
-        el("overlayDone").tap()
-        XCTAssertTrue(el("overlayDone").waitForNonExistence(timeout: 5))
+        el("textPanelDone").tap()
+        XCTAssertTrue(el("textPanel").waitForNonExistence(timeout: 5))
         addOverlay("Emoji")
         el("overlayDone").tap()
         addOverlay("Shape")
@@ -387,13 +404,30 @@ final class WalkthroughUITests: XCTestCase {
         XCTAssertNotEqual(star.frame, starBefore, "dragging the star didn't move it")
         shot("overlays")
         reveal(text)
-        text.tap()
-        XCTAssertTrue(el("overlayEdit").waitForExistence(timeout: 5), "selecting an overlay shows no Edit")
-        el("overlayEdit").tap()
-        XCTAssertTrue(el("overlayText").waitForExistence(timeout: 5), "Edit didn't open the text")
-        XCTAssertEqual(el("overlayText").value as? String, "Hello there")
-        el("overlayDone").tap()
-        XCTAssertTrue(el("overlayDone").waitForNonExistence(timeout: 5))
+        text.tap() // text opens the panel at once
+        XCTAssertTrue(el("textPanelText").waitForExistence(timeout: 5), "tapping the text didn't open the text panel")
+        XCTAssertEqual(el("textPanelText").value as? String, "Hello there")
+        el("textPanelDone").tap()
+        XCTAssertTrue(el("textPanel").waitForNonExistence(timeout: 5))
+        // A caption opens the panel with a tap too; change its font there.
+        let caption = el("caption-0")
+        XCTAssertTrue(caption.waitForExistence(timeout: 5), "cell-0's caption isn't tappable")
+        reveal(caption)
+        caption.tap()
+        XCTAssertTrue(el("textPanelText").waitForExistence(timeout: 5), "tapping the caption didn't open the text panel")
+        XCTAssertEqual(el("textPanelText").value as? String, "Beach day")
+        el("textPanelFont").tap()
+        XCTAssertTrue(app.buttons["Serif"].waitForExistence(timeout: 5), "font choices missing")
+        app.buttons["Serif"].tap()
+        XCTAssertTrue(el("textPanelFont").label.contains("Serif") || (el("textPanelFont").value as? String ?? "").contains("Serif"),
+                      "font not set: \(el("textPanelFont").label) \(el("textPanelFont").value ?? "")")
+        shot("caption-text-panel")
+        el("textPanelDone").tap()
+        XCTAssertTrue(el("textPanel").waitForNonExistence(timeout: 5))
+        // A sticker is selected first (Edit and Delete); a tap on a cell then deselects it.
+        reveal(star)
+        star.tap()
+        XCTAssertTrue(el("overlayEdit").waitForExistence(timeout: 5), "selecting a sticker shows no Edit")
         reveal(cell0)
         cell0.tap() // deselects rather than opening the cell editor
         XCTAssertFalse(el("overlayEdit").exists, "tapping a cell didn't deselect the overlay")

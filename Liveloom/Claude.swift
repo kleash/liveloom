@@ -234,6 +234,7 @@ struct Design: Codable, Equatable {
         var quarterTurns: Int
         var flipped: Bool
         var captionText, captionPosition, captionSize, captionLook: String
+        var captionFont, captionColorHex: String? // absent counts as "" (the app's default)
     }
     struct Layer: Codable, Equatable {
         var kind, text, font, colorHex, background, place: String
@@ -266,7 +267,8 @@ private let designSchema: [String: Any] = {
         "filter": names([""] + photoEffects.map(filterName)), "brightness": number, "contrast": number, "saturation": number,
         "quarterTurns": ["type": "integer"], "flipped": ["type": "boolean"], "captionText": string,
         "captionPosition": names(Caption.Position.allCases.map(\.rawValue)), "captionSize": names(Caption.Size.allCases.map(\.rawValue)),
-        "captionLook": names(Caption.Look.allCases.map(\.rawValue)),
+        "captionLook": names(Caption.Look.allCases.map(\.rawValue)), "captionFont": names([""] + Overlay.Font.allCases.map(\.rawValue)),
+        "captionColorHex": string,
     ])
     let layer = object([
         "kind": names(["text", "emoji", "shape"]), "text": string, "font": names([""] + Overlay.Font.allCases.map(\.rawValue)),
@@ -432,6 +434,8 @@ private let designSystemPrompt: String = {
     \(Caption.Size.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")) (small, medium, large, relative to the \
     cell). "captionLook":
     \(list(Caption.Look.allCases) { "\($0.rawValue): \(describe($0))" })
+    "captionFont" is "" for the app's semibold sans serif, or one of the overlay fonts below. "captionColorHex" is the \
+    text colour, "" for the look's own (white, or black on the light bar).
     Use captions sparingly; the title belongs in an overlay.
 
     Overlays. "overlays" is drawn over the whole collage, in order (later ones on top), at most 8. "kind" is "text", \
@@ -521,7 +525,8 @@ func design(of state: DesignState, explanation: String = "") -> Design {
             Design.Item(item: k, zoom: item.zoom, offsetX: item.offset.x, offsetY: item.offset.y, filter: filterName(item.filter),
                         brightness: item.brightness, contrast: item.contrast, saturation: item.saturation, quarterTurns: item.quarterTurns,
                         flipped: item.flipped, captionText: item.caption.text, captionPosition: item.caption.position.rawValue,
-                        captionSize: item.caption.size.rawValue, captionLook: item.caption.look.rawValue)
+                        captionSize: item.caption.size.rawValue, captionLook: item.caption.look.rawValue,
+                        captionFont: item.caption.font?.rawValue ?? "", captionColorHex: item.caption.color ?? "")
         },
         overlays: state.overlays.filter { $0.byClaude == true }.map(layer),
         backgroundHex: free?.background.first ?? Overlay.hex(state.style.background),
@@ -599,7 +604,8 @@ func applying(_ d: Design, to state: DesignState, aspect: CanvasAspect, keep: In
         item.quarterTurns = min(max(c.quarterTurns, 0), 3)
         item.flipped = c.flipped
         item.caption = Caption(text: limited(c.captionText, words: 6, lines: 2), position: Caption.Position(rawValue: c.captionPosition) ?? .bottom,
-                               size: Caption.Size(rawValue: c.captionSize) ?? .medium, look: Caption.Look(rawValue: c.captionLook) ?? .shadow)
+                               size: Caption.Size(rawValue: c.captionSize) ?? .medium, look: Caption.Look(rawValue: c.captionLook) ?? .shadow,
+                               font: Overlay.Font(rawValue: c.captionFont ?? ""), color: safeHex(c.captionColorHex ?? ""))
         item.refreshPreview()
         return item
     }

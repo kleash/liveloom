@@ -39,7 +39,7 @@ final class DesignTests: XCTestCase {
     }
 
     private func item(_ i: Int, filter: String = "", caption: String = "") -> String {
-        #"{"item":\#(i),"zoom":1,"offsetX":0,"offsetY":0,"filter":"\#(filter)","brightness":0,"contrast":1,"saturation":1,"quarterTurns":0,"flipped":false,"captionText":"\#(caption)","captionPosition":"Bottom","captionSize":"M","captionLook":"Shadow"}"#
+        #"{"item":\#(i),"zoom":1,"offsetX":0,"offsetY":0,"filter":"\#(filter)","brightness":0,"contrast":1,"saturation":1,"quarterTurns":0,"flipped":false,"captionText":"\#(caption)","captionPosition":"Bottom","captionSize":"M","captionLook":"Shadow","captionFont":"","captionColorHex":""}"#
     }
 
     private func layer(_ kind: String, _ text: String, place: String = "", shape: String = "", animation: String = "Pop") -> String {
@@ -49,7 +49,7 @@ final class DesignTests: XCTestCase {
     /// Three items as a grid (rows: one wide band over two cells), item order 2, 0, 1, with a title, an emoji and a star.
     private var gridDesign: String {
         #"{"layoutKind":"grid","grid":{"axis":"rows","bands":[{"weight":2,"cells":[{"weight":1}]},{"weight":1,"cells":[{"weight":1},{"weight":3}]}]},"family":"","items":["#
-            + #"{"item":2,"zoom":1.5,"offsetX":-0.5,"offsetY":0.25,"filter":"Noir","brightness":0.1,"contrast":1.2,"saturation":0.8,"quarterTurns":1,"flipped":true,"captionText":"Golden hour","captionPosition":"Top","captionSize":"L","captionLook":"Dark bar"},"#
+            + #"{"item":2,"zoom":1.5,"offsetX":-0.5,"offsetY":0.25,"filter":"Noir","brightness":0.1,"contrast":1.2,"saturation":0.8,"quarterTurns":1,"flipped":true,"captionText":"Golden hour","captionPosition":"Top","captionSize":"L","captionLook":"Dark bar","captionFont":"Marker","captionColorHex":"ffd60a"},"#
             + item(0) + "," + item(1, filter: "Instant") + "],"
             + #""overlays":["# + layer("text", "Summer days", place: "Footer", animation: "Typewriter") + "," + layer("emoji", "🌞") + "," + layer("shape", "", shape: "star") + "],"
             + ##""backgroundHex":"#fdf0e0","gradientHex":"","spacing":6,"corners":12,"explanation":"The beach leads.","titleSpace":"none","titleSpaceSize":0.09}"##
@@ -208,7 +208,7 @@ final class DesignTests: XCTestCase {
         XCTAssertEqual(first.quarterTurns, 1)
         XCTAssertTrue(first.flipped)
         XCTAssertNotNil(first.preview, "the cell shows the new look")
-        XCTAssertEqual(first.caption, Caption(text: "Golden hour", position: .top, size: .large, look: .darkBar))
+        XCTAssertEqual(first.caption, Caption(text: "Golden hour", position: .top, size: .large, look: .darkBar, font: .marker, color: "#FFD60A"))
         XCTAssertEqual(out.items[2].filter, "CIPhotoEffectInstant")
         XCTAssertNil(out.items[1].filter)
         XCTAssertEqual(out.style.spacing, 6)
@@ -321,7 +321,7 @@ final class DesignTests: XCTestCase {
         d.grid.bands[0].weight = -3
         d.items[0] = Design.Item(item: 2, zoom: 9, offsetX: 4, offsetY: -7, filter: "Sepia", brightness: 3, contrast: 0, saturation: -1, quarterTurns: 7,
                                  flipped: false, captionText: "  one two three four five six seven eight  ", captionPosition: "Left",
-                                 captionSize: "XL", captionLook: "Neon")
+                                 captionSize: "XL", captionLook: "Neon", captionFont: "Comic", captionColorHex: "red")
         d.items[1].zoom = 0.2
         d.overlays[0] = Design.Layer(kind: "gif", text: "one two three four five six seven eight nine ten", font: "Comic", colorHex: "red",
                                      background: "Glass", place: "Corner", x: 2, y: -1, size: 5, rotation: 400, animation: "Spin", shape: "moon")

@@ -48,6 +48,7 @@ struct ItemEditor: View {
     var proxy: URL? // the clip's small preview copy, played over the selected range
     var instruction = "" // the collage's Auto-arrange instruction, also used for caption ideas
     var onRemove: (() -> Void)? // removes the item from the collage; nil (Remove disabled) when only 2 items are left
+    var onTextStyle: () -> Void = {} // closes the editor and opens the caption in the text panel
     var onSwap: () -> Void = {} // closes the editor and asks for the cell to swap with
     var onReplace: (PhotosPickerItem) -> Void = { _ in } // puts the picked item in this cell
     @State private var replacement: PhotosPickerItem?
@@ -164,7 +165,7 @@ struct ItemEditor: View {
         .font(.callout)
     }
 
-    /// Caption text with Claude's ideas as chips, and its position, size and look.
+    /// Caption text with Claude's ideas as chips; its style opens in the text panel.
     private var captionControls: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -189,20 +190,10 @@ struct ItemEditor: View {
                 }
             }
             if !ideaError.isEmpty { Text(ideaError).font(.caption).foregroundStyle(.secondary) }
-            Picker("Position", selection: $item.caption.position) {
-                ForEach(Caption.Position.allCases, id: \.self) { Text($0.rawValue) }
-            }
-            .pickerStyle(.segmented).accessibilityIdentifier("captionPosition")
-            HStack {
-                Picker("Size", selection: $item.caption.size) {
-                    ForEach(Caption.Size.allCases, id: \.self) { Text($0.rawValue) }
-                }
-                .pickerStyle(.segmented).frame(maxWidth: 120).accessibilityIdentifier("captionSize")
-                Picker("Look", selection: $item.caption.look) {
-                    ForEach(Caption.Look.allCases, id: \.self) { Text($0.rawValue) }
-                }
-                .pickerStyle(.segmented).accessibilityIdentifier("captionLook")
-            }
+            Button("Text style…", systemImage: "textformat") { onTextStyle() }
+                .buttonStyle(.bordered)
+                .accessibilityHint("Font, colour, size, look and position, with the whole collage in view.")
+                .accessibilityIdentifier("captionStyleButton")
         }
         .font(.callout)
     }

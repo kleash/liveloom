@@ -69,13 +69,7 @@ private func overlayContent(_ o: Overlay, width: CGFloat, shown: Int? = nil) -> 
     case .text, .emoji:
         let text = String(o.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(shown ?? .max))
         guard !text.isEmpty, s >= 1 else { return nil }
-        let font: UIFont = switch (o.kind, o.font) {
-        case (.emoji, _): .systemFont(ofSize: s)
-        case (_, .rounded): UIFont.systemFont(ofSize: s, weight: .bold).withDesign(.rounded)
-        case (_, .serif): UIFont.systemFont(ofSize: s, weight: .semibold).withDesign(.serif)
-        case (_, .condensed): .systemFont(ofSize: s, weight: .heavy, width: .condensed)
-        case (_, .marker): UIFont(name: "MarkerFelt-Wide", size: s) ?? .systemFont(ofSize: s, weight: .bold)
-        }
+        let font = o.kind == .emoji ? UIFont.systemFont(ofSize: s) : textFont(o.font, size: s)
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = .center
         paragraph.lineBreakMode = .byTruncatingTail
@@ -117,6 +111,16 @@ private func overlayContent(_ o: Overlay, width: CGFloat, shown: Int? = nil) -> 
             o.uiColor.withAlphaComponent(o.shape == .tape ? 0.8 : 1).setFill()
             path.fill()
         })
+    }
+}
+
+/// Font `f` at `s` points (or pixels); overlay text and captions share these.
+func textFont(_ f: Overlay.Font, size s: CGFloat) -> UIFont {
+    switch f {
+    case .rounded: UIFont.systemFont(ofSize: s, weight: .bold).withDesign(.rounded)
+    case .serif: UIFont.systemFont(ofSize: s, weight: .semibold).withDesign(.serif)
+    case .condensed: .systemFont(ofSize: s, weight: .heavy, width: .condensed)
+    case .marker: UIFont(name: "MarkerFelt-Wide", size: s) ?? .systemFont(ofSize: s, weight: .bold)
     }
 }
 
@@ -239,12 +243,12 @@ struct OverlayLayer: View {
                     .rotationEffect(.degrees(o.rotation))
                     .position(x: o.center.x * size.width, y: o.center.y * size.height)
                     .gesture(gestures(o.id))
-                    .onTapGesture { selected = o.id }
+                    .onTapGesture { tap(o) }
                     .accessibilityElement()
                     .accessibilityLabel(o.kind == .shape ? "\(o.shape.rawValue) sticker" : o.text)
-                    .accessibilityHint("Drag to move, pinch to resize, twist to rotate. Tap to select.")
+                    .accessibilityHint(o.kind == .text ? "Drag to move, pinch to resize, twist to rotate. Tap to edit." : "Drag to move, pinch to resize, twist to rotate. Tap to select.")
                     .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { selected = o.id }
+                    .accessibilityAction { tap(o) }
                     .accessibilityIdentifier("overlay-\(i)")
             }
             if let o = overlays.first(where: { $0.id == selected }) {
@@ -263,6 +267,11 @@ struct OverlayLayer: View {
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+    }
+
+    /// Text opens its editor at once; a sticker is selected, showing Edit and Delete.
+    private func tap(_ o: Overlay) {
+        if o.kind == .text { selected = nil; edit(o.id) } else { selected = o.id }
     }
 
     @ViewBuilder private func drawing(time: Double?) -> some View {
@@ -297,7 +306,8 @@ struct OverlayLayer: View {
     }
 }
 
-/// Edits one overlay: its text, emoji or shape, look, placement and size; Delete removes it.
+/// Edits an emoji or shape sticker: which one, its colour, placement, size and entrance; Delete removes it. Text
+/// overlays use TextPanel.
 struct OverlayEditor: View {
     @Binding var overlay: Overlay
     var play: () -> Void = {}
@@ -307,22 +317,7 @@ struct OverlayEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                switch overlay.kind {
-                case .text:
-                    TextField("Text", text: Binding(get: { overlay.text }, set: { overlay.text = String($0.split(separator: "\n", omittingEmptySubsequences: false).prefix(3).joined(separator: "\n")) }),
-                              axis: .vertical)
-                        .lineLimit(1...3)
-                        .accessibilityIdentifier("overlayText")
-                    Picker("Font", selection: $overlay.font) { ForEach(Overlay.Font.allCases, id: \.self) { Text($0.rawValue) } }
-                        .accessibilityIdentifier("overlayFont")
-                    Picker("Background", selection: $overlay.background) { ForEach(Overlay.Background.allCases, id: \.self) { Text($0.rawValue) } }
-                        .pickerStyle(.segmented)
-                        .accessibilityIdentifier("overlayBackground")
-                case .emoji:
-                    TextField("Emoji", text: Binding(get: { overlay.text }, set: { overlay.text = lastEmoji($0) ?? overlay.text }))
-                        .accessibilityHint("Type one emoji from the emoji keyboard.")
-                        .accessibilityIdentifier("overlayText")
-                case .shape:
+                if overlay.kind == .shape {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6)) {
                         ForEach(Overlay.Shape.allCases, id: \.self) { s in
                             Button { overlay.shape = s } label: {
@@ -338,10 +333,12 @@ struct OverlayEditor: View {
                             .accessibilityIdentifier("shape-\(s.rawValue)")
                         }
                     }
-                }
-                if overlay.kind != .emoji {
                     ColorPicker("Colour", selection: Binding(get: { overlay.uiColor.cgColor }, set: { overlay.color = Overlay.hex($0) }), supportsOpacity: false)
                         .accessibilityIdentifier("overlayColor")
+                } else {
+                    TextField("Emoji", text: Binding(get: { overlay.text }, set: { overlay.text = lastEmoji($0) ?? overlay.text }))
+                        .accessibilityHint("Type one emoji from the emoji keyboard.")
+                        .accessibilityIdentifier("overlayText")
                 }
                 HStack {
                     ForEach(Overlay.Place.allCases, id: \.self) { p in
@@ -354,25 +351,131 @@ struct OverlayEditor: View {
                 LabeledContent("Size") {
                     Slider(value: $overlay.size, in: 0.02...0.6).accessibilityLabel("Size").accessibilityIdentifier("overlaySize")
                 }
-                HStack {
-                    // Not $overlay.animation: that's Binding's own animation(_:).
-                    Picker("Animation", selection: Binding(get: { overlay.animation }, set: { overlay.animation = $0 })) {
-                        ForEach(Overlay.Animation.allCases.filter { $0 != .typewriter || overlay.kind == .text }, id: \.self) { Text($0.rawValue) }
-                    }
-                    .accessibilityIdentifier("overlayAnimation")
-                    Button("Play", systemImage: "play.fill") { play() }
-                        .buttonStyle(.bordered)
-                        .disabled(overlay.animationLength == 0)
-                        .accessibilityHint("Plays the entrance on the collage preview.")
-                        .accessibilityIdentifier("overlayPlay")
-                }
+                AnimationRow(overlay: $overlay, play: play)
                 Button("Delete", systemImage: "trash", role: .destructive) { delete() }
                     .accessibilityIdentifier("overlayDelete")
             }
-            .navigationTitle(overlay.kind == .text ? "Text" : overlay.kind == .emoji ? "Emoji" : "Sticker")
+            .navigationTitle(overlay.kind == .emoji ? "Emoji" : "Sticker")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() }.accessibilityIdentifier("overlayDone") }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+/// An overlay's entrance and a Play button that shows it on the preview.
+private struct AnimationRow: View {
+    @Binding var overlay: Overlay
+    let play: () -> Void
+
+    var body: some View {
+        HStack {
+            // Not $overlay.animation: that's Binding's own animation(_:).
+            Picker("Animation", selection: Binding(get: { overlay.animation }, set: { overlay.animation = $0 })) {
+                ForEach(Overlay.Animation.allCases.filter { $0 != .typewriter || overlay.kind == .text }, id: \.self) { Text($0.rawValue) }
+            }
+            .accessibilityIdentifier("overlayAnimation")
+            Button("Play", systemImage: "play.fill") { play() }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.bordered)
+                .disabled(overlay.animationLength == 0)
+                .accessibilityHint("Plays the entrance on the collage preview.")
+                .accessibilityIdentifier("overlayPlay")
+        }
+    }
+}
+
+/// The compact panel under the collage preview for an overlay's text or a cell's caption: text, font, colour, size,
+/// look and place (overlays also their entrance). Every change shows on the preview above at once.
+struct TextPanel: View {
+    enum Target { case overlay(Binding<Overlay>), caption(Binding<Caption>) }
+    let target: Target
+    var centerY: (Overlay.Place) -> CGFloat = { Overlay.centerY($0) } // Header and Footer follow the title space
+    var play: () -> Void = {}
+    let delete: () -> Void
+    let done: () -> Void
+
+    var body: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Button("Delete", systemImage: "trash", role: .destructive, action: delete)
+                    .labelStyle(.iconOnly)
+                    .accessibilityIdentifier("textPanelDelete")
+                Spacer()
+                Text(isCaption ? "Caption" : "Text").font(.headline)
+                Spacer()
+                Button("Done", action: done).bold().accessibilityIdentifier("textPanelDone")
+            }
+            TextField(isCaption ? "Caption" : "Text", text: text, axis: .vertical)
+                .lineLimit(1...3)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("textPanelText")
+            HStack {
+                Picker("Font", selection: font) {
+                    if isCaption { Text("Default").tag(Overlay.Font?.none) }
+                    ForEach(Overlay.Font.allCases, id: \.self) { Text($0.rawValue).tag(Overlay.Font?.some($0)) }
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("textPanelFont")
+                ColorPicker("Colour", selection: Binding(get: { cgColor(hex: color.wrappedValue) }, set: { color.wrappedValue = Overlay.hex($0) }),
+                            supportsOpacity: false)
+                    .labelsHidden()
+                    .accessibilityIdentifier("textPanelColor")
+                switch target {
+                case .overlay(let o):
+                    Slider(value: o.size, in: 0.02...0.6).accessibilityLabel("Size").accessibilityIdentifier("textPanelSize")
+                case .caption(let c):
+                    Picker("Size", selection: c.size) { ForEach(Caption.Size.allCases, id: \.self) { Text($0.rawValue) } }
+                        .pickerStyle(.segmented).accessibilityIdentifier("textPanelSize")
+                }
+            }
+            switch target {
+            case .overlay(let o):
+                Picker("Background", selection: o.background) { ForEach(Overlay.Background.allCases, id: \.self) { Text($0.rawValue) } }
+                    .pickerStyle(.segmented).accessibilityIdentifier("textPanelLook")
+                HStack {
+                    ForEach(Overlay.Place.allCases, id: \.self) { p in
+                        Button(p.rawValue) { o.wrappedValue.center = CGPoint(x: 0.5, y: centerY(p)) }.accessibilityIdentifier("textPanel\(p.rawValue)")
+                    }
+                    Spacer()
+                    AnimationRow(overlay: o, play: play)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            case .caption(let c):
+                Picker("Look", selection: c.look) { ForEach(Caption.Look.allCases, id: \.self) { Text($0.rawValue) } }
+                    .pickerStyle(.segmented).accessibilityIdentifier("textPanelLook")
+                Picker("Position", selection: c.position) { ForEach(Caption.Position.allCases, id: \.self) { Text($0.rawValue) } }
+                    .pickerStyle(.segmented).accessibilityIdentifier("textPanelPosition")
+            }
+        }
+        .font(.callout)
+        .padding()
+        .background(.bar)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("textPanel")
+    }
+
+    private var isCaption: Bool { if case .caption = target { true } else { false } }
+
+    private var text: Binding<String> {
+        switch target {
+        case .overlay(let o): Binding(get: { o.wrappedValue.text }, set: { o.wrappedValue.text = String($0.split(separator: "\n", omittingEmptySubsequences: false).prefix(3).joined(separator: "\n")) })
+        case .caption(let c): c.text
+        }
+    }
+
+    private var font: Binding<Overlay.Font?> {
+        switch target {
+        case .overlay(let o): Binding(get: { o.wrappedValue.font }, set: { if let f = $0 { o.wrappedValue.font = f } })
+        case .caption(let c): c.font
+        }
+    }
+
+    private var color: Binding<String> {
+        switch target {
+        case .overlay(let o): o.color
+        case .caption(let c): Binding(get: { c.wrappedValue.hex }, set: { c.wrappedValue.color = $0 })
+        }
     }
 }

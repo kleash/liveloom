@@ -25,7 +25,10 @@ or a still photo.
   Drawn the same in the preview and every export, and saved in drafts.
 - Per item: crop (pinch and drag), rotate, flip, filters, brightness, contrast and saturation; a filmstrip trimmer
   for videos and Live Photos that plays the selection and marks the cover frame; a caption (top, middle or bottom;
-  S, M or L; three looks), drawn the same in the preview and every export, with optional ideas from Claude.
+  S, M or L; three looks; the four fonts and any colour), drawn the same in the preview and every export, with
+  optional ideas from Claude.
+- Tap a text overlay or a caption on the preview to edit it in a panel under the collage, which stays fully in view
+  above the panel and the keyboard and updates as you type.
 - Canvas 9:16, 1:1 or 4:5; spacing, corner radius and background colour; title space (a band free of photos at the
   top, bottom or both) with an adjustable height.
 - Export as a Live Photo, a video or a still photo (the Live Photo's cover frame), in HD or 4K (4K uses HEVC), 3–30

@@ -142,33 +142,37 @@ struct Caption: Codable, Equatable {
     var position = Position.bottom
     var size = Size.medium
     var look = Look.shadow
+    var font: Overlay.Font? // nil (and older drafts): semibold system text
+    var color: String? // sRGB hex; nil (and older drafts): white, or black on the light bar
+
+    /// The text colour as drawn.
+    var hex: String { color ?? (look == .lightBar ? "#000000" : "#FFFFFF") }
 }
 
-/// `caption` drawn for a cell of `size` pixels, transparent around it; nil without text. Font, padding and bar all scale
-/// with the cell, so the preview (screen pixels) and the export (output pixels) match. At most 2 lines, then "…".
-func captionImage(_ caption: Caption, size: CGSize) -> CGImage? {
+/// Where `caption` lands in a cell of `size` (any unit; everything scales with the cell): the drawn string, its bar
+/// (`box`), the text's inset in the bar and the text's own size. Nil without text or room.
+private func captionLayout(_ caption: Caption, size: CGSize) -> (string: NSAttributedString, box: CGRect, inset: CGFloat, text: CGSize, roomHeight: CGFloat, font: UIFont)? {
     let text = caption.text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty, size.width >= 8, size.height >= 8 else { return nil }
-    let base = min(size.width, size.height)
-    let font = UIFont.systemFont(ofSize: base * [Caption.Size.small: 0.08, .medium: 0.11, .large: 0.15][caption.size]!, weight: .semibold)
+    let base = min(size.width, size.height), points = base * [Caption.Size.small: 0.08, .medium: 0.11, .large: 0.15][caption.size]!
+    let font = caption.font.map { textFont($0, size: points) } ?? UIFont.systemFont(ofSize: points, weight: .semibold)
     let paragraph = NSMutableParagraphStyle()
     paragraph.alignment = .center
     paragraph.lineBreakMode = .byTruncatingTail
-    var attributes: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph,
-                                                     .foregroundColor: caption.look == .lightBar ? UIColor.black : UIColor.white]
-    if caption.look == .shadow {
+    let ink = Overlay(color: caption.hex)
+    var attributes: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph, .foregroundColor: ink.uiColor]
+    if caption.look == .shadow { // a dark shadow under light text, a light glow round dark text
         let shadow = NSShadow()
-        shadow.shadowColor = UIColor.black.withAlphaComponent(0.75)
+        shadow.shadowColor = ink.isLight ? UIColor.black.withAlphaComponent(0.75) : UIColor.white.withAlphaComponent(0.9)
         shadow.shadowBlurRadius = font.pointSize * 0.15
-        shadow.shadowOffset = CGSize(width: 0, height: font.pointSize * 0.04)
+        shadow.shadowOffset = ink.isLight ? CGSize(width: 0, height: font.pointSize * 0.04) : .zero
         attributes[.shadow] = shadow
     }
     let string = NSAttributedString(string: text, attributes: attributes)
     let pad = base * 0.06, inset = caption.look == .shadow ? 0 : font.pointSize * 0.35
-    let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
     let room = CGSize(width: size.width - 2 * (pad + inset), height: ceil(font.lineHeight * 2) + 1)
     guard room.width > font.pointSize else { return nil }
-    let measured = string.boundingRect(with: room, options: options, context: nil)
+    let measured = string.boundingRect(with: room, options: captionDrawing, context: nil)
     let textSize = CGSize(width: ceil(min(measured.width, room.width)), height: ceil(min(measured.height, room.height)))
     let box = CGSize(width: textSize.width + 2 * inset, height: textSize.height + inset)
     let y = switch caption.position {
@@ -176,7 +180,18 @@ func captionImage(_ caption: Caption, size: CGSize) -> CGImage? {
     case .middle: (size.height - box.height) / 2
     case .bottom: size.height - pad - box.height
     }
-    let boxRect = CGRect(x: (size.width - box.width) / 2, y: y, width: box.width, height: box.height)
+    return (string, CGRect(x: (size.width - box.width) / 2, y: y, width: box.width, height: box.height), inset, textSize, room.height, font)
+}
+
+private let captionDrawing: NSStringDrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
+
+/// The caption's bar in a cell of `size` (top-left origin): where a tap or drag picks it up in the preview.
+func captionBox(_ caption: Caption, size: CGSize) -> CGRect? { captionLayout(caption, size: size)?.box }
+
+/// `caption` drawn for a cell of `size` pixels, transparent around it; nil without text. Font, padding and bar all scale
+/// with the cell, so the preview (screen pixels) and the export (output pixels) match. At most 2 lines, then "…".
+func captionImage(_ caption: Caption, size: CGSize) -> CGImage? {
+    guard let (string, boxRect, inset, textSize, roomHeight, font) = captionLayout(caption, size: size) else { return nil }
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     format.opaque = false
@@ -185,8 +200,8 @@ func captionImage(_ caption: Caption, size: CGSize) -> CGImage? {
             (caption.look == .darkBar ? UIColor.black.withAlphaComponent(0.6) : UIColor.white.withAlphaComponent(0.85)).setFill()
             UIBezierPath(roundedRect: boxRect, cornerRadius: font.pointSize * 0.3).fill()
         }
-        string.draw(with: CGRect(x: boxRect.minX + inset, y: boxRect.minY + inset / 2, width: textSize.width, height: room.height),
-                    options: options, context: nil)
+        string.draw(with: CGRect(x: boxRect.minX + inset, y: boxRect.minY + inset / 2, width: textSize.width, height: roomHeight),
+                    options: captionDrawing, context: nil)
     }.cgImage
 }
 

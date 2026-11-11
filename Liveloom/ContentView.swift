@@ -48,7 +48,8 @@ struct ContentView: View {
     @State private var stage = "" // the export stage, from the exporter
     @State private var overlays: [Overlay] = [] // text and stickers over the whole collage
     @State private var selectedOverlay: UUID?
-    @State private var editingOverlay: UUID?
+    @State private var editingOverlay: UUID? // a sticker in its editor sheet
+    @State private var editingText: TextTarget? // text or a caption in the text panel, under the preview
     @State private var overlayPlay: Date? // when the editor's Play started the entrance animations on the preview
     @State private var proxies: [UUID: URL] = [:] // small upright copies of clips, by item id, for the moving preview
     @State private var showDesign = false
@@ -194,6 +195,9 @@ struct ContentView: View {
                 .frame(maxWidth: .infinity)
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
+            .accessibilityHidden(editingText != nil)
+            .overlay { if let target = editingText, let layout { textEditor(target, layout) } }
+            .toolbar(editingText == nil ? .automatic : .hidden, for: .navigationBar)
             .navigationTitle("Liveloom")
             .toolbar {
                 Button { showDrafts = true } label: { Label("Drafts", systemImage: "tray.full") }
@@ -245,6 +249,7 @@ struct ContentView: View {
             if let i = editing, i < items.count, let cell = placedCells(collage, in: aspect.size, style: style).first(where: { $0.item == i })?.photo {
                 ItemEditor(item: $items[i], cellAspect: cell.width / cell.height, maxSpan: length, proxy: proxies[items[i].id], instruction: instruction,
                            onRemove: items.count > 2 ? { remove(i) } : nil,
+                           onTextStyle: { editing = nil; editingText = .caption(items[i].id) },
                            onSwap: { editing = nil; swapFrom = i },
                            onReplace: { pick in
                                editing = nil
@@ -316,8 +321,39 @@ struct ContentView: View {
 
     private func addOverlay(_ o: Overlay) {
         overlays.append(o)
-        selectedOverlay = o.id
-        editingOverlay = o.id
+        edit(o.id)
+    }
+
+    /// Text opens the text panel; a sticker is selected and opens its editor sheet.
+    private func edit(_ overlay: UUID) {
+        if overlays.first(where: { $0.id == overlay })?.kind == .text {
+            selectedOverlay = nil
+            editingText = .overlay(overlay)
+        } else {
+            selectedOverlay = overlay
+            editingOverlay = overlay
+        }
+    }
+
+    /// The text panel under a preview that shrinks to fit above it and the keyboard, so the whole collage stays in view.
+    private func textEditor(_ target: TextTarget, _ layout: Layout) -> some View {
+        VStack(spacing: 0) {
+            preview(layout).allowsHitTesting(false).padding(8).frame(maxWidth: .infinity, maxHeight: .infinity)
+            switch target {
+            case .overlay(let id):
+                // By id, not index: a deleted overlay's binding may still be read once. An edit by hand makes it the user's.
+                TextPanel(target: .overlay(Binding(get: { overlays.first { $0.id == id } ?? Overlay() }, set: { o in
+                    if let k = overlays.firstIndex(where: { $0.id == id }) { overlays[k] = o; overlays[k].byClaude = nil }
+                })), centerY: { Overlay.centerY($0, titleSpace: style.titleSpace, size: style.titleSpaceSize) }, play: { overlayPlay = Date() },
+                          delete: { overlays.removeAll { $0.id == id }; editingText = nil }, done: { editingText = nil })
+            case .caption(let id):
+                TextPanel(target: .caption(Binding(get: { items.first { $0.id == id }?.caption ?? Caption() }, set: { c in
+                    if let k = items.firstIndex(where: { $0.id == id }) { items[k].caption = c }
+                })), delete: { if let k = items.firstIndex(where: { $0.id == id }) { items[k].caption.text = "" }; editingText = nil },
+                          done: { editingText = nil })
+            }
+        }
+        .background(Color(.systemBackground))
     }
 
     private func setItems(_ new: [CollageItem], layout newLayout: Layout?) {
@@ -653,7 +689,24 @@ struct ContentView: View {
                         .frame(width: band.width, height: band.height, alignment: .topLeading)
                         .offset(y: size.height * top)
                 }
-                OverlayLayer(overlays: $overlays, selected: $selectedOverlay, size: size, playStart: overlayPlay) { editingOverlay = $0 }
+                // Captions: tap to edit in the text panel. Their own layer, over the cells, so each is its own accessibility element.
+                ForEach(placed.filter { items.indices.contains($0.item) }, id: \.item) { p in
+                    if let box = captionBox(items[p.item].caption, size: p.photo.size) {
+                        let id = items[p.item].id, c = CGPoint(x: p.photo.minX + box.midX - p.frame.midX, y: p.photo.minY + box.midY - p.frame.midY)
+                        Color.clear.contentShape(Rectangle())
+                            .frame(width: box.width, height: box.height)
+                            .rotationEffect(.radians(p.rotation))
+                            .position(x: p.frame.midX + c.x * cos(p.rotation) - c.y * sin(p.rotation), y: p.frame.midY + c.x * sin(p.rotation) + c.y * cos(p.rotation))
+                            .onTapGesture { selectedOverlay = nil; editingText = .caption(id) }
+                            .allowsHitTesting(swapFrom == nil)
+                            .accessibilityElement()
+                            .accessibilityLabel("Caption: \(items[p.item].caption.text)")
+                            .accessibilityHint("Edits the caption's text, font and colour.")
+                            .accessibilityAddTraits(.isButton)
+                            .accessibilityIdentifier("caption-\(p.item)")
+                    }
+                }
+                OverlayLayer(overlays: $overlays, selected: $selectedOverlay, size: size, playStart: overlayPlay) { edit($0) }
                     .task(id: overlayPlay) { // back to the finished state once every entrance is done
                         guard overlayPlay != nil else { return }
                         try? await Task.sleep(for: .seconds((overlays.map(\.animationLength).max() ?? 0) + 0.4))
@@ -673,7 +726,7 @@ struct ContentView: View {
 
     /// Clips play in the preview only while nothing else needs the screen or the decoders.
     private var playing: Bool {
-        scenePhase == .active && !reduceMotion && progress == nil && editing == nil && !arranging && savedAs == nil && loading.isEmpty
+        scenePhase == .active && !reduceMotion && progress == nil && editing == nil && !arranging && savedAs == nil && loading.isEmpty && editingText == nil
     }
 
     /// Makes missing proxies one at a time and deletes those of items that are gone (Undo still holds its items).
@@ -810,6 +863,9 @@ struct ContentView: View {
         progress = nil
     }
 }
+
+/// What the text panel edits: an overlay's text, or an item's caption (by id, so it follows the item).
+enum TextTarget: Equatable { case overlay(UUID), caption(UUID) }
 
 /// Runs `load(0..<count)` at most `width` at a time; `ready` gets each result as it lands, the return keeps index order.
 /// On failure or cancellation every result made so far, or landing after, goes to `discard`, then the error is rethrown.
