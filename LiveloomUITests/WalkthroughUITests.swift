@@ -171,6 +171,12 @@ final class WalkthroughUITests: XCTestCase {
         XCTAssertFalse(el("cell-4").exists)
         XCTAssertTrue(el("createButton").exists)
         shot("preview-4-cells")
+        // Clips play in place once their small preview copies are made; logged, not asserted (test clips may be one colour).
+        sleep(3)
+        let still = (0..<4).map { el("cell-\($0)").screenshot().pngRepresentation }
+        usleep(700_000)
+        let moving = (0..<4).filter { el("cell-\($0)").screenshot().pngRepresentation != still[$0] }
+        print("LL moving cells: \(moving)")
 
         // 3. Third template
         let before3 = frames()

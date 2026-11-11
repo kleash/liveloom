@@ -59,32 +59,63 @@ struct ResultView: View {
     }
 }
 
-/// A muted video looping in place, aspect-fit, optionally only `range`.
+/// A muted video looping in place, optionally only `range`, aspect-fit (or `fill`). With `look`, each frame goes through
+/// that item's cellLook (rotate, flip, filter, colour), as the export applies it; the caller crops and frames the result.
 struct LoopingPlayer: UIViewRepresentable {
     let url: URL
     var range: CMTimeRange?
+    var look: CollageItem?
+    var fill = false
 
     final class PlayerUIView: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
         var looper: AVPlayerLooper?
+        var gone = false
     }
 
     func makeUIView(context: Context) -> PlayerUIView {
         let view = PlayerUIView()
+        view.isUserInteractionEnabled = false // taps, swaps and drags belong to the cell
         let player = AVQueuePlayer()
         player.isMuted = true
-        let item = AVPlayerItem(url: url)
-        view.looper = range.map { AVPlayerLooper(player: player, templateItem: item, timeRange: $0) } ?? AVPlayerLooper(player: player, templateItem: item)
-        (view.layer as! AVPlayerLayer).player = player
-        (view.layer as! AVPlayerLayer).videoGravity = .resizeAspect
-        player.play()
+        player.preventsDisplaySleepDuringVideoPlayback = false
+        view.playerLayer.player = player
+        view.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+        let (url, range, look) = (url, range, look)
+        Task { @MainActor in
+            let item = AVPlayerItem(url: url)
+            if let look, look.isEdited, let composition = try? await lookComposition(url, look) { item.videoComposition = composition }
+            guard !view.gone else { return }
+            view.looper = range.map { AVPlayerLooper(player: player, templateItem: item, timeRange: $0) } ?? AVPlayerLooper(player: player, templateItem: item)
+            player.play()
+        }
         return view
     }
 
     func updateUIView(_ view: PlayerUIView, context: Context) {}
 
+    static func dismantleUIView(_ view: PlayerUIView, coordinator: ()) {
+        view.gone = true // stop decoding now, not when SwiftUI lets go of the view
+        view.looper?.disableLooping()
+        view.playerLayer.player?.pause()
+        view.playerLayer.player?.replaceCurrentItem(with: nil)
+    }
+
     // Take the size offered, never the video's pixel size.
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: PlayerUIView, context: Context) -> CGSize? {
         proposal.replacingUnspecifiedDimensions()
     }
+}
+
+/// Applies `item`'s cellLook to every frame of an upright clip (a proxy), at the turned size.
+private func lookComposition(_ url: URL, _ item: CollageItem) async throws -> AVVideoComposition {
+    let asset = AVURLAsset(url: url)
+    let composition = try await AVMutableVideoComposition.videoComposition(with: asset) { request in
+        request.finish(with: cellLook(request.sourceImage, item), context: ciContext)
+    }
+    if let track = try await asset.loadTracks(withMediaType: .video).first {
+        composition.renderSize = item.turned(try await track.load(.naturalSize))
+    }
+    return composition
 }

@@ -400,6 +400,73 @@ private func cellFrames(_ url: URL, item: CollageItem, index k: Int, cell: CGRec
     }
 }
 
+/// A small upright copy of clip `url` for the moving preview: H.264, longest side at most `maxSide` px, SDR BT.709, every
+/// source frame at its own time. The orientation is baked in (as cellFrames applies it), so playback needs no transform.
+func makeProxy(_ url: URL, maxSide: CGFloat = 480) async throws -> URL {
+    let asset = AVURLAsset(url: url)
+    guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw CollageError("The clip has no picture track.") }
+    let (natural, topLeft) = try await track.load(.naturalSize, .preferredTransform)
+    let transform = CGAffineTransform(a: topLeft.a, b: -topLeft.b, c: -topLeft.c, d: topLeft.d, tx: 0, ty: 0) // see cellFrames
+    let shown = natural.applying(transform)
+    let scale = min(1, maxSide / max(abs(shown.width), abs(shown.height)))
+    let even = { (v: CGFloat) in Int((v * scale / 2).rounded()) * 2 }
+    let out = CGSize(width: even(abs(shown.width)), height: even(abs(shown.height)))
+    let color = [AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2, AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
+                 AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2]
+    let reader = try AVAssetReader(asset: asset)
+    let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, AVVideoColorPropertiesKey: color,
+        kCVPixelBufferWidthKey as String: even(natural.width), kCVPixelBufferHeightKey as String: even(natural.height),
+    ])
+    output.alwaysCopiesSampleData = false
+    reader.add(output)
+    let proxy = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "-proxy.mov")
+    let writer = try AVAssetWriter(outputURL: proxy, fileType: .mov)
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+        AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: Int(out.width), AVVideoHeightKey: Int(out.height), AVVideoColorPropertiesKey: color,
+    ])
+    input.expectsMediaDataInRealTime = false
+    let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+        kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+        kCVPixelBufferWidthKey as String: Int(out.width), kCVPixelBufferHeightKey as String: Int(out.height),
+    ])
+    writer.add(input)
+    guard reader.startReading(), writer.startWriting() else { throw reader.error ?? writer.error ?? CollageError("Couldn't start the preview clip.") }
+    defer { reader.cancelReading() }
+    do {
+        writer.startSession(atSourceTime: .zero)
+        let rect = CGRect(origin: .zero, size: out), sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+        while let sample = output.copyNextSampleBuffer() {
+            try Task.checkCancellation()
+            guard let frame = CMSampleBufferGetImageBuffer(sample) else { continue }
+            while !input.isReadyForMoreMediaData {
+                guard writer.status == .writing else { throw writer.error ?? CollageError("The preview writer stopped.") }
+                try await Task.sleep(nanoseconds: 2_000_000)
+            }
+            try autoreleasepool {
+                let oriented = CIImage(cvPixelBuffer: frame).transformed(by: transform)
+                let image = oriented.transformed(by: CGAffineTransform(translationX: -oriented.extent.minX, y: -oriented.extent.minY)
+                    .concatenating(CGAffineTransform(scaleX: out.width / oriented.extent.width, y: out.height / oriented.extent.height)))
+                var buffer: CVPixelBuffer?
+                guard let pool = adaptor.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let buffer
+                else { throw writer.error ?? CollageError("Couldn't allocate a preview frame.") }
+                ciContext.render(image, to: buffer, bounds: rect, colorSpace: sRGB)
+                guard adaptor.append(buffer, withPresentationTime: CMSampleBufferGetPresentationTimeStamp(sample))
+                else { throw writer.error ?? CollageError("Couldn't write the preview clip.") }
+            }
+        }
+        guard reader.status == .completed else { throw reader.error ?? CollageError("The clip stopped decoding.") }
+        input.markAsFinished()
+        await writer.finishWriting()
+        guard writer.status == .completed else { throw writer.error ?? CollageError("Couldn't finish the preview clip.") }
+    } catch {
+        if writer.status == .writing { writer.cancelWriting() }
+        try? FileManager.default.removeItem(at: proxy)
+        throw error
+    }
+    return proxy
+}
+
 /// Saves the pair as one Live Photo asset and returns its local identifier.
 func saveLivePhoto(photo: URL, video: URL) async throws -> String {
     try await saveToPhotos([(.photo, photo), (.pairedVideo, video)])

@@ -1,20 +1,28 @@
 import SwiftUI
 
 /// `image` aspect-filled into `size`, then zoomed and panned (see fillFrame), clipped to the cell.
-struct CroppedImage: View {
+struct CroppedImage<Moving: View>: View {
     let image: UIImage
     let zoom: CGFloat
     let offset: CGPoint
     let size: CGSize
+    @ViewBuilder var moving: Moving // drawn over the image in the image's own frame (a playing clip), so the crop is the same
 
     var body: some View {
         let f = fillFrame(media: image.size, cell: CGRect(origin: .zero, size: size), zoom: zoom, offset: offset)
         Image(uiImage: image).resizable()
             .frame(width: f.width, height: f.height)
+            .overlay { moving }
             .offset(x: f.minX, y: f.minY)
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .clipped()
             .contentShape(Rectangle())
+    }
+}
+
+extension CroppedImage where Moving == EmptyView {
+    init(image: UIImage, zoom: CGFloat, offset: CGPoint, size: CGSize) {
+        self.init(image: image, zoom: zoom, offset: offset, size: size) { EmptyView() }
     }
 }
 

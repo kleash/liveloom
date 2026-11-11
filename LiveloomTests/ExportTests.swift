@@ -382,6 +382,27 @@ final class ExportTests: XCTestCase {
         for url in [out.photo, out.video] { try? FileManager.default.removeItem(at: url) }
     }
 
+    /// The moving preview's proxy: upright (orientation baked in, identity transform), at most 480 px, same pictures and timing.
+    func testProxyIsSmallUprightAndMatchesTheClip() async throws {
+        let w: CGFloat = 1280, h: CGFloat = 720
+        let picture = quadrants().transformed(by: CGAffineTransform(scaleX: w / 400, y: h / 400))
+        for (name, transform) in [("0°", CGAffineTransform.identity), ("90°", CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: h, ty: 0))] {
+            let clip = try await makeVideo([(.black, 1.5)], size: CGSize(width: w, height: h), transform: transform) { _, _ in picture }
+            let proxy = try await makeProxy(clip)
+            defer { try? FileManager.default.removeItem(at: proxy) }
+            let tracks = try await AVURLAsset(url: proxy).loadTracks(withMediaType: .video)
+            let track = try XCTUnwrap(tracks.first)
+            let (size, t) = try await track.load(.naturalSize, .preferredTransform)
+            XCTAssertEqual(t, .identity, name)
+            XCTAssertEqual(size, name == "0°" ? CGSize(width: 480, height: 270) : CGSize(width: 270, height: 480), name)
+            let clipDuration = try await AVURLAsset(url: clip).load(.duration).seconds
+            let proxyDuration = try await AVURLAsset(url: proxy).load(.duration).seconds
+            XCTAssertEqual(proxyDuration, clipDuration, accuracy: 0.05, name)
+            let truth = grid(try await pixels(clip, at: 0.5), 2), out = grid(try await pixels(proxy, at: 0.5), 2)
+            for q in 0..<4 { XCTAssertLessThan(distance(out[q], truth[q]), 0.15, "\(name) quadrant \(q): proxy \(out[q]) vs clip \(truth[q])") }
+        }
+    }
+
     func testSaveAsPhotoIsTheKeyFrameAsAPlainStill() async throws {
         // A 2 s clip, red then blue: the key frame (the middle, 1.0 s) is blue, as in the Live Photo's key photo.
         let clip = try await CollageItem(video: try await makeVideo([(.red, 1), (.blue, 1)]))

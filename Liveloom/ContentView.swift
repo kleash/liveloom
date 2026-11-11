@@ -1,3 +1,4 @@
+import AVFoundation
 import Photos
 import PhotosUI
 import SwiftUI
@@ -38,6 +39,7 @@ struct ContentView: View {
     @State private var exportTask: Task<Void, Never>?
     @State private var loading: [(kind: String, item: CollageItem?)] = [] // the picks being loaded, each item set once ready
     @State private var stage = "" // the export stage, from the exporter
+    @State private var proxies: [UUID: URL] = [:] // small upright copies of clips, by item id, for the moving preview
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -163,6 +165,7 @@ struct ContentView: View {
             }
         }
         .task(id: selection) { await load(selection) }
+        .task(id: items.map(\.id)) { await makeProxies() }
         .onChange(of: scenePhase) { if scenePhase == .background { exportTask?.cancel() } } // GPU work isn't allowed in the background
         .onChange(of: saved) { templates = Layout.templates(count: items.count, saved: saved) }
         .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
@@ -333,7 +336,15 @@ struct ContentView: View {
                 Color(cgColor: style.background)
                 ForEach(Array(items.enumerated()), id: \.element.id) { i, _ in
                     let cell = cellFrame(rects[i], in: size, gap: style.gap(size.width))
-                    let image = CroppedImage(image: items[i].shown, zoom: items[i].zoom, offset: items[i].offset, size: cell.size)
+                    let item = items[i]
+                    let image = CroppedImage(image: item.shown, zoom: item.zoom, offset: item.offset, size: cell.size) {
+                        if playing, let proxy = proxies[item.id] {
+                            LoopingPlayer(url: proxy, range: CMTimeRange(start: CMTime(seconds: item.trimStart, preferredTimescale: 600),
+                                                                         end: CMTime(seconds: item.trimEnd, preferredTimescale: 600)),
+                                          look: item, fill: true)
+                                .id(playerKey(item))
+                        }
+                    }
                         .overlay {
                             if arranging { // dimmed, with a band sweeping across the collage while Claude works
                                 Color.black.opacity(0.35)
@@ -370,6 +381,34 @@ struct ContentView: View {
         let n = loading.count
         return (2...12).contains(n) ? Layout.templates(count: n, saved: saved)[0]
             : Layout(bandsAreRows: true, bands: stride(from: 0, to: n, by: 5).map { .init(weight: 1, cells: Array(repeating: 1, count: min(5, n - $0))) })
+    }
+
+    /// Clips play in the preview only while nothing else needs the screen or the decoders.
+    private var playing: Bool {
+        scenePhase == .active && !reduceMotion && progress == nil && editing == nil && !arranging && savedAs == nil && loading.isEmpty
+    }
+
+    /// A new player whenever what it shows changes.
+    private func playerKey(_ item: CollageItem) -> String {
+        "\(item.id) \(item.trimStart) \(item.trimEnd) \(item.quarterTurns) \(item.flipped) \(item.filter ?? "") \(item.brightness) \(item.contrast) \(item.saturation)"
+    }
+
+    /// Makes missing proxies one at a time and deletes those of items that are gone (Undo still holds its items).
+    private func makeProxies() async {
+        let live = Set((items + (undo?.items ?? [])).map(\.id))
+        for (id, url) in proxies where !live.contains(id) {
+            try? FileManager.default.removeItem(at: url)
+            proxies[id] = nil
+        }
+        // shortcut: a clip whose proxy fails stays still and is retried on the next change of items; remember failures if that's costly.
+        for item in items where proxies[item.id] == nil {
+            guard let video = item.video, !Task.isCancelled, let proxy = try? await makeProxy(video) else { continue }
+            if (items + (undo?.items ?? [])).contains(where: { $0.id == item.id }) {
+                proxies[item.id] = proxy
+            } else {
+                try? FileManager.default.removeItem(at: proxy)
+            }
+        }
     }
 
     private func load(_ picks: [PhotosPickerItem]) async {
