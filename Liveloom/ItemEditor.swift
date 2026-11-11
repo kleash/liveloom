@@ -20,6 +20,19 @@ struct CroppedImage<Moving: View>: View {
     }
 }
 
+/// The item's caption over a cell of `size` points, drawn by captionImage exactly as the export draws it.
+struct CaptionOverlay: View {
+    let caption: Caption
+    let size: CGSize
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        if let image = captionImage(caption, size: CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())) {
+            Image(decorative: image, scale: scale).resizable().frame(width: size.width, height: size.height).allowsHitTesting(false)
+        }
+    }
+}
+
 extension CroppedImage where Moving == EmptyView {
     init(image: UIImage, zoom: CGFloat, offset: CGPoint, size: CGSize) {
         self.init(image: image, zoom: zoom, offset: offset, size: size) { EmptyView() }
@@ -32,6 +45,7 @@ struct ItemEditor: View {
     let cellAspect: CGFloat
     var maxSpan: Double = 3 // the collage length
     var proxy: URL? // the clip's small preview copy, played over the selected range
+    var instruction = "" // the collage's Auto-arrange instruction, also used for caption ideas
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var zoomStart: CGFloat? // reset by SwiftUI when a gesture ends or is cancelled
@@ -39,6 +53,9 @@ struct ItemEditor: View {
     @State private var handleFrame: UIImage? // frame at the trim handle being dragged
     @State private var frameTask: Task<Void, Never>?
     @State private var strip: [UIImage] = [] // filmstrip frames across the whole clip
+    @State private var ideas: [String] = [] // caption suggestions from Claude
+    @State private var suggesting = false
+    @State private var ideaError = ""
 
     var body: some View {
         NavigationStack {
@@ -53,6 +70,7 @@ struct ItemEditor: View {
                             LoopingPlayer(url: proxy, range: item.trimRange, look: item, fill: true).id(item.playbackKey)
                         }
                     }
+                        .overlay { CaptionOverlay(caption: item.caption, size: size) }
                         .gesture(cropGesture(size: size))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .accessibilityElement()
@@ -65,6 +83,7 @@ struct ItemEditor: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         adjustments
+                        captionControls
 
                         if let url = item.video { trimmer(url) }
                     }
@@ -114,6 +133,61 @@ struct ItemEditor: View {
             }
         }
         .font(.callout)
+    }
+
+    /// Caption text with Claude's ideas as chips, and its position, size and look.
+    private var captionControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                TextField("Caption", text: $item.caption.text)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityIdentifier("captionField")
+                Button { Task { await suggest() } } label: { Label("Suggest", systemImage: "sparkles") }
+                    .buttonStyle(.bordered)
+                    .disabled(APIKeyStore.load() == nil || suggesting)
+                    .accessibilityLabel("Suggest with Claude")
+                    .accessibilityHint(APIKeyStore.load() == nil ? "Save a Claude API key first, with the sparkles button." : "Claude suggests three captions.")
+                    .accessibilityIdentifier("suggestCaptionButton")
+                if suggesting { ProgressView().accessibilityLabel("Waiting for Claude") }
+            }
+            if !ideas.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        ForEach(ideas, id: \.self) { idea in
+                            Button(idea) { item.caption.text = idea }.buttonStyle(.bordered).font(.caption)
+                        }
+                    }
+                }
+            }
+            if !ideaError.isEmpty { Text(ideaError).font(.caption).foregroundStyle(.secondary) }
+            Picker("Position", selection: $item.caption.position) {
+                ForEach(Caption.Position.allCases, id: \.self) { Text($0.rawValue) }
+            }
+            .pickerStyle(.segmented).accessibilityIdentifier("captionPosition")
+            HStack {
+                Picker("Size", selection: $item.caption.size) {
+                    ForEach(Caption.Size.allCases, id: \.self) { Text($0.rawValue) }
+                }
+                .pickerStyle(.segmented).frame(maxWidth: 120).accessibilityIdentifier("captionSize")
+                Picker("Look", selection: $item.caption.look) {
+                    ForEach(Caption.Look.allCases, id: \.self) { Text($0.rawValue) }
+                }
+                .pickerStyle(.segmented).accessibilityIdentifier("captionLook")
+            }
+        }
+        .font(.callout)
+    }
+
+    private func suggest() async {
+        guard let key = APIKeyStore.load() else { return }
+        suggesting = true
+        defer { suggesting = false }
+        do {
+            ideas = try await requestCaptions(try captionRequest(item: item, instruction: instruction, apiKey: key))
+            ideaError = ""
+        } catch {
+            ideaError = error.localizedDescription
+        }
     }
 
     private func cropGesture(size: CGSize) -> some Gesture {

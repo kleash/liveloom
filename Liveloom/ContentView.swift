@@ -170,7 +170,7 @@ struct ContentView: View {
         .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
             if let i = editing, i < items.count, let layout {
                 let cell = cellFrame(layout.rects[i], in: aspect.size, gap: style.gap(aspect.size.width))
-                ItemEditor(item: $items[i], cellAspect: cell.width / cell.height, maxSpan: length, proxy: proxies[items[i].id])
+                ItemEditor(item: $items[i], cellAspect: cell.width / cell.height, maxSpan: length, proxy: proxies[items[i].id], instruction: instruction)
             }
         }
     }
@@ -341,6 +341,7 @@ struct ContentView: View {
                             LoopingPlayer(url: proxy, range: item.trimRange, look: item, fill: true).id(item.playbackKey)
                         }
                     }
+                        .overlay { CaptionOverlay(caption: item.caption, size: cell.size) }
                         .overlay {
                             if arranging { // dimmed, with a band sweeping across the collage while Claude works
                                 Color.black.opacity(0.35)

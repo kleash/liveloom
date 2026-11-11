@@ -131,6 +131,61 @@ final class ClaudeTests: XCTestCase {
         XCTAssertNoThrow(try applying(try JSONDecoder().decode(Arrangement.self, from: Data(four.utf8)), to: try items(5)))
     }
 
+    func testCaptionRequestShape() throws {
+        let request = try captionRequest(item: try items(1)[0], instruction: "funny, with emoji", apiKey: key)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url?.absoluteString, "https://api.anthropic.com/v1/messages")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), key)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "anthropic-version"), "2026-10-21")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "anthropic-beta"), "server-side-fallback-2026-07-01")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(request.httpBody)) as? [String: Any])
+        XCTAssertEqual(body["model"] as? String, "claude-opus-5-5")
+        XCTAssertEqual(body["fallbacks"] as? String, "default")
+        XCTAssertTrue((body["system"] as? String ?? "").contains("no hashtags and no emoji unless"))
+        let format = try XCTUnwrap((body["output_config"] as? [String: Any])?["format"] as? [String: Any])
+        XCTAssertEqual(format["type"] as? String, "json_schema")
+        let schema = try XCTUnwrap(format["schema"] as? [String: Any])
+        XCTAssertEqual(schema["required"] as? [String], ["captions"])
+        XCTAssertEqual(schema["additionalProperties"] as? Bool, false)
+        let captions = try XCTUnwrap((schema["properties"] as? [String: Any])?["captions"] as? [String: Any])
+        XCTAssertEqual(captions["type"] as? String, "array")
+        XCTAssertEqual((captions["items"] as? [String: Any])?["type"] as? String, "string")
+        let content = try XCTUnwrap((body["messages"] as? [[String: Any]])?.first?["content"] as? [[String: Any]])
+        XCTAssertEqual(content.count, 2)
+        let source = try XCTUnwrap(content[0]["source"] as? [String: Any])
+        XCTAssertEqual(source["media_type"] as? String, "image/jpeg")
+        let jpeg = try XCTUnwrap(UIImage(data: try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(source["data"] as? String)))))
+        XCTAssertLessThanOrEqual(max(jpeg.size.width, jpeg.size.height), 512)
+        XCTAssertEqual(content[1]["text"] as? String, "Three short captions for this photo. funny, with emoji")
+    }
+
+    func testCaptionResponsesAreValidated() async throws {
+        let request = try captionRequest(item: try items(1)[0], instruction: "", apiKey: key)
+        StubProtocol.status = 200
+        StubProtocol.body = reply(#"{"captions":["  Golden hour  ","","This one has far too many words in it","Sunny","Extra fourth"]}"#)
+        let ideas = try await requestCaptions(request, session: session)
+        XCTAssertEqual(ideas, ["Golden hour", "Sunny", "Extra fourth"])
+
+        for (status, body, expected) in [
+            (200, reply(#"{"captions":["", "one two three four five six seven"]}"#), "Claude's captions couldn't be used"),
+            (200, reply(#"{"ideas":["Sunny"]}"#), "Claude's answer couldn't be read"),
+            (200, reply(#"{"captions":["Sunny"]}"#, stopReason: "refusal"), "Claude declined this request"),
+            (200, reply(#"{"captions":["Sunny"]}"#, stopReason: "max_tokens"), "Response was cut off"),
+            (401, Data(), "That API key was rejected"),
+            (429, Data(), "Rate limited, try again shortly"),
+            (400, Data(#"{"type":"error","error":{"type":"invalid_request_error","message":"bad thing with \#(key)"}}"#.utf8), "bad thing with •••"),
+        ] {
+            StubProtocol.status = status
+            StubProtocol.body = body
+            do {
+                _ = try await requestCaptions(request, session: session)
+                XCTFail("\(status) \(String(decoding: body, as: UTF8.self)) should fail")
+            } catch {
+                XCTAssertEqual(error.localizedDescription, expected)
+            }
+        }
+    }
+
     func testInvalidResponsesAreRejected() async throws {
         let original = try items(3)
         let request = try arrangeRequest(items: original, aspect: .story, instruction: "", apiKey: key)

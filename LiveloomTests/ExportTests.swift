@@ -403,6 +403,77 @@ final class ExportTests: XCTestCase {
         }
     }
 
+    /// Light pixels (a white caption on black) in the top, middle and bottom thirds of the canvas.
+    private func lightThirds(_ p: (data: [UInt8], width: Int, height: Int)) -> [Int] {
+        (0..<3).map { t in
+            samples(p, CGRect(x: 0, y: CGFloat(p.height * t / 3), width: CGFloat(p.width), height: CGFloat(p.height / 3)))
+                .filter { $0.allSatisfy { $0 > 0.85 } }.count
+        }
+    }
+
+    func testCaptionIsBurnedIntoEveryExportAtItsPosition() async throws {
+        let black = try stillItem(CIImage(color: .black).cropped(to: CGRect(x: 0, y: 0, width: 400, height: 400)))
+        let canvas = CanvasAspect.square.size, rects = [CGRect(x: 0, y: 0, width: 1, height: 1)]
+        var firstLightRow = 0, lastLightRow = 0
+        func photo(_ caption: Caption?) async throws -> [Int] {
+            var item = black
+            if let caption { item.caption = caption }
+            let url = try await exportPhoto(items: [item], rects: rects, canvas: canvas)
+            defer { try? FileManager.default.removeItem(at: url) }
+            let image = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
+            let p = bitmap(image)
+            let light = (0..<p.height).filter { y in stride(from: 0, to: p.width, by: 2).contains { x in p.data[(y * p.width + x) * 4] > 216 } }
+            (firstLightRow, lastLightRow) = (light.first ?? 0, light.last ?? 0)
+            return lightThirds(p)
+        }
+        let none = try await photo(nil)
+        XCTAssertEqual(none, [0, 0, 0], "no caption, no light pixels")
+        let bottom = try await photo(Caption(text: "Hello world", position: .bottom))
+        XCTAssert(bottom[2] > 50 && bottom[0] == 0 && bottom[1] == 0, "bottom caption: \(bottom)")
+        let top = try await photo(Caption(text: "Hello world", position: .top))
+        XCTAssert(top[0] > 50 && top[1] == 0 && top[2] == 0, "top caption: \(top)")
+        // Padding is 6% of the cell's shorter side (65 px here), and the text starts below it.
+        XCTAssertGreaterThanOrEqual(firstLightRow, 65, "top caption touches the cell edge")
+        _ = try await photo(Caption(text: "Hello world", position: .bottom))
+        XCTAssertLessThanOrEqual(lastLightRow, 1080 - 65, "bottom caption touches the cell edge")
+        let large = try await photo(Caption(text: "Hi", position: .bottom, size: .large)), small = try await photo(Caption(text: "Hi", position: .bottom, size: .small))
+        XCTAssertGreaterThan(large[2], small[2], "size L should cover more than S")
+        // A long caption wraps to at most 2 lines and stays inside the cell.
+        let long = try await photo(Caption(text: String(repeating: "wrapping words ", count: 20), position: .middle))
+        XCTAssert(long[1] > 0 && long[0] == 0 && long[2] == 0, "long middle caption: \(long)")
+
+        var item = black
+        item.caption = Caption(text: "Hello world", position: .bottom, look: .darkBar)
+        let live = try await exportLivePhoto(items: [item], rects: rects, canvas: canvas)
+        defer { for url in [live.photo, live.video] { try? FileManager.default.removeItem(at: url) } }
+        let frame = lightThirds(try await pixels(live.video, at: 1))
+        XCTAssert(frame[2] > 50 && frame[0] == 0 && frame[1] == 0, "Live Photo video frame: \(frame)")
+    }
+
+    func testCaptionsSurviveDraftsAndOldDraftsStillOpen() async throws {
+        var items = try await draftItems()
+        items[0].caption = Caption(text: "Beach day", position: .top, size: .large, look: .lightBar)
+        let layout = Layout(bandsAreRows: false, bands: [.init(weight: 1, cells: [1]), .init(weight: 1, cells: [1])])
+        let id = try saveDraft(items: items, layout: layout, aspect: .square, style: CollageStyle(), quality: .hd, length: 3)
+        defer { deleteDraft(id) }
+        let draft = try XCTUnwrap(loadDrafts().first { $0.id == id })
+        let opened = try await openDraft(draft)
+        defer { removeFiles(opened) }
+        XCTAssertEqual(opened[0].caption, items[0].caption)
+        XCTAssertEqual(opened[1].caption, Caption())
+
+        // A draft saved before captions existed has no "caption" key on its items.
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: try JSONEncoder().encode(draft)) as? [String: Any])
+        json["items"] = (json["items"] as? [[String: Any]])?.map { var item = $0; item["caption"] = nil; return item }
+        let oldData = try JSONSerialization.data(withJSONObject: json)
+        XCTAssertFalse(String(decoding: oldData, as: UTF8.self).contains("caption"))
+        let old = try JSONDecoder().decode(Draft.self, from: oldData)
+        let reopened = try await openDraft(old)
+        defer { removeFiles(reopened) }
+        XCTAssertEqual(reopened.count, 2)
+        XCTAssertEqual(reopened[0].caption, Caption())
+    }
+
     func testSaveAsPhotoIsTheKeyFrameAsAPlainStill() async throws {
         // A 2 s clip, red then blue: the key frame (the middle, 1.0 s) is blue, as in the Live Photo's key photo.
         let clip = try await CollageItem(video: try await makeVideo([(.red, 1), (.blue, 1)]))

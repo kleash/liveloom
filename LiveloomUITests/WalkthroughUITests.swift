@@ -239,6 +239,17 @@ final class WalkthroughUITests: XCTestCase {
             XCTAssertTrue(labeled("label == %@", "Cover frame").exists, "cover frame marker missing")
             XCTAssertTrue(labeled("label ENDSWITH %@", "s selected").exists, "selection length missing")
         }
+        // Caption: typed on the cell, placed at the top; ideas need a Claude key
+        let captionField = el("captionField")
+        if captionField.waitForExistence(timeout: 2) {
+            for _ in 0..<3 where !captionField.isHittable { app.swipeUp() }
+            captionField.tap()
+            captionField.typeText("Beach day")
+            XCTAssertEqual(captionField.value as? String, "Beach day")
+            XCTAssertFalse(el("suggestCaptionButton").isEnabled, "Suggest with Claude should need a saved key")
+            app.buttons["Top"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["Top"].firstMatch.isSelected, "caption position not set")
+        } else { XCTFail("caption field missing") }
         shot("editor")
         done.tap()
         XCTAssertTrue(done.waitForNonExistence(timeout: 5))

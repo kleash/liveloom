@@ -34,10 +34,12 @@ struct Arrangement: Decodable {
     let reason: String
 }
 
+/// A JSON-schema object with every property required and nothing else allowed.
+private func object(_ properties: [String: Any]) -> [String: Any] {
+    ["type": "object", "properties": properties, "required": Array(properties.keys).sorted(), "additionalProperties": false]
+}
+
 private let arrangementSchema: [String: Any] = {
-    func object(_ properties: [String: Any]) -> [String: Any] {
-        ["type": "object", "properties": properties, "required": Array(properties.keys).sorted(), "additionalProperties": false]
-    }
     let cell = object(["item": ["type": "integer"], "weight": ["type": "number"], "zoom": ["type": "number"],
                        "offsetX": ["type": "number"], "offsetY": ["type": "number"]])
     let band = object(["weight": ["type": "number"], "cells": ["type": "array", "items": cell]])
@@ -76,20 +78,29 @@ func arrangeRequest(items: [CollageItem], aspect: CanvasAspect, instruction: Str
     for (i, item) in items.enumerated() {
         let kind = item.video == nil ? "photo" : item.isLivePhoto ? "live photo" : "video"
         content.append(["type": "text", "text": String(format: "Item %d (%@, %.2f:1):", i, kind, item.shown.size.width / item.shown.size.height)])
-        let thumb = item.shown // what the cell shows: the trim-start frame, with the item's edits
-        let s = min(1, 512 / max(thumb.size.width, thumb.size.height))
-        let size = CGSize(width: (thumb.size.width * s).rounded(), height: (thumb.size.height * s).rounded())
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        let jpeg = UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.7) { _ in
-            thumb.draw(in: CGRect(origin: .zero, size: size))
-        }
-        content.append(["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": jpeg.base64EncodedString()]])
+        content.append(imageBlock(item))
     }
     let note = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
     let choose = keep.map { " Choose the best \($0) of these \(items.count) items and arrange only those." } ?? ""
     content.append(["type": "text", "text": "Canvas \(aspect.rawValue)." + choose + (note.isEmpty ? "" : " \(note)")])
+    return try messagesRequest(system: arrangementSystemPrompt, content: content, schema: arrangementSchema, apiKey: apiKey)
+}
 
+/// What the cell shows (the trim-start frame, with the item's edits) as a JPEG of at most 512 px.
+private func imageBlock(_ item: CollageItem) -> [String: Any] {
+    let thumb = item.shown
+    let s = min(1, 512 / max(thumb.size.width, thumb.size.height))
+    let size = CGSize(width: (thumb.size.width * s).rounded(), height: (thumb.size.height * s).rounded())
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let jpeg = UIGraphicsImageRenderer(size: size, format: format).jpegData(withCompressionQuality: 0.7) { _ in
+        thumb.draw(in: CGRect(origin: .zero, size: size))
+    }
+    return ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": jpeg.base64EncodedString()]]
+}
+
+/// A Messages API request with the app's headers and model, answering as JSON matching `schema`.
+private func messagesRequest(system: String, content: [[String: Any]], schema: [String: Any], apiKey: String) throws -> URLRequest {
     var request = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!, timeoutInterval: 180)
     request.httpMethod = "POST"
     request.setValue("application/json", forHTTPHeaderField: "content-type")
@@ -100,8 +111,8 @@ func arrangeRequest(items: [CollageItem], aspect: CanvasAspect, instruction: Str
         "model": "claude-opus-5-5",
         "max_tokens": 16000,
         "fallbacks": "default",
-        "output_config": ["format": ["type": "json_schema", "schema": arrangementSchema]],
-        "system": arrangementSystemPrompt,
+        "output_config": ["format": ["type": "json_schema", "schema": schema]],
+        "system": system,
         "messages": [["role": "user", "content": content]],
     ] as [String: Any])
     return request
@@ -109,6 +120,11 @@ func arrangeRequest(items: [CollageItem], aspect: CanvasAspect, instruction: Str
 
 /// Sends the request and decodes Claude's arrangement; errors are user-facing and never contain the key.
 func requestArrangement(_ request: URLRequest, session: URLSession = .shared) async throws -> Arrangement {
+    try await answer(request, session: session)
+}
+
+/// Sends a Messages request and decodes the JSON text of Claude's answer; errors are user-facing and never contain the key.
+private func answer<T: Decodable>(_ request: URLRequest, session: URLSession) async throws -> T {
     let (data, response) = try await session.data(for: request)
     let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -129,9 +145,32 @@ func requestArrangement(_ request: URLRequest, session: URLSession = .shared) as
     }
     guard let blocks = json?["content"] as? [[String: Any]],
           let text = blocks.first(where: { $0["type"] as? String == "text" })?["text"] as? String,
-          let arrangement = try? JSONDecoder().decode(Arrangement.self, from: Data(text.utf8))
+          let answer = try? JSONDecoder().decode(T.self, from: Data(text.utf8))
     else { throw CollageError("Claude's answer couldn't be read") }
-    return arrangement
+    return answer
+}
+
+private let captionSystemPrompt = """
+You write captions for one photo, video or live photo (a video is shown by one frame) in a photo collage. Return exactly three different options in "captions". Each is at most 6 words, plain text, with no quotation marks. Use no hashtags and no emoji unless the user's instruction asks for them. Follow the user's instruction when one is given.
+"""
+
+/// The Messages API request for three caption ideas for `item`.
+func captionRequest(item: CollageItem, instruction: String, apiKey: String) throws -> URLRequest {
+    let kind = item.video == nil ? "photo" : item.isLivePhoto ? "live photo" : "video"
+    let note = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+    let content = [imageBlock(item), ["type": "text", "text": "Three short captions for this \(kind)." + (note.isEmpty ? "" : " \(note)")]]
+    return try messagesRequest(system: captionSystemPrompt, content: content,
+                               schema: object(["captions": ["type": "array", "items": ["type": "string"]]]), apiKey: apiKey)
+}
+
+/// Sends the request and returns up to three usable captions (non-empty, at most 6 words); throws if none is usable.
+func requestCaptions(_ request: URLRequest, session: URLSession = .shared) async throws -> [String] {
+    struct Ideas: Decodable { let captions: [String] }
+    let ideas: Ideas = try await answer(request, session: session)
+    let usable = ideas.captions.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .filter { !$0.isEmpty && $0.split(whereSeparator: \.isWhitespace).count <= 6 }
+    guard !usable.isEmpty else { throw CollageError("Claude's captions couldn't be used") }
+    return Array(usable.prefix(3))
 }
 
 /// Validates `a` against `items` and returns the chosen items, reordered and cropped, with their layout; throws

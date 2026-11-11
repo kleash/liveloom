@@ -42,6 +42,7 @@ struct CollageItem {
     var quarterTurns = 0 // clockwise
     var flipped = false
     var preview: UIImage? // thumb through cellLook when edited, for the preview and editor
+    var caption = Caption()
 
     var shown: UIImage { preview ?? thumb }
     var isEdited: Bool { quarterTurns % 4 != 0 || flipped || filter != nil || brightness != 0 || contrast != 1 || saturation != 1 }
@@ -129,6 +130,63 @@ func cellLook(_ media: CIImage, _ item: CollageItem, cell: CGRect? = nil) -> CII
     return image
 }
 
+/// Text on one cell, drawn by captionImage for the preview and every export alike.
+struct Caption: Codable, Equatable {
+    enum Position: String, Codable, CaseIterable { case top = "Top", middle = "Middle", bottom = "Bottom" }
+    enum Size: String, Codable, CaseIterable { case small = "S", medium = "M", large = "L" }
+    enum Look: String, Codable, CaseIterable { case shadow = "Shadow", darkBar = "Dark bar", lightBar = "Light bar" }
+    var text = ""
+    var position = Position.bottom
+    var size = Size.medium
+    var look = Look.shadow
+}
+
+/// `caption` drawn for a cell of `size` pixels, transparent around it; nil without text. Font, padding and bar all scale
+/// with the cell, so the preview (screen pixels) and the export (output pixels) match. At most 2 lines, then "…".
+func captionImage(_ caption: Caption, size: CGSize) -> CGImage? {
+    let text = caption.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty, size.width >= 8, size.height >= 8 else { return nil }
+    let base = min(size.width, size.height)
+    let font = UIFont.systemFont(ofSize: base * [Caption.Size.small: 0.08, .medium: 0.11, .large: 0.15][caption.size]!, weight: .semibold)
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.alignment = .center
+    paragraph.lineBreakMode = .byTruncatingTail
+    var attributes: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph,
+                                                     .foregroundColor: caption.look == .lightBar ? UIColor.black : UIColor.white]
+    if caption.look == .shadow {
+        let shadow = NSShadow()
+        shadow.shadowColor = UIColor.black.withAlphaComponent(0.75)
+        shadow.shadowBlurRadius = font.pointSize * 0.15
+        shadow.shadowOffset = CGSize(width: 0, height: font.pointSize * 0.04)
+        attributes[.shadow] = shadow
+    }
+    let string = NSAttributedString(string: text, attributes: attributes)
+    let pad = base * 0.06, inset = caption.look == .shadow ? 0 : font.pointSize * 0.35
+    let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
+    let room = CGSize(width: size.width - 2 * (pad + inset), height: ceil(font.lineHeight * 2) + 1)
+    guard room.width > font.pointSize else { return nil }
+    let measured = string.boundingRect(with: room, options: options, context: nil)
+    let textSize = CGSize(width: ceil(min(measured.width, room.width)), height: ceil(min(measured.height, room.height)))
+    let box = CGSize(width: textSize.width + 2 * inset, height: textSize.height + inset)
+    let y = switch caption.position {
+    case .top: pad
+    case .middle: (size.height - box.height) / 2
+    case .bottom: size.height - pad - box.height
+    }
+    let boxRect = CGRect(x: (size.width - box.width) / 2, y: y, width: box.width, height: box.height)
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    format.opaque = false
+    return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+        if caption.look != .shadow {
+            (caption.look == .darkBar ? UIColor.black.withAlphaComponent(0.6) : UIColor.white.withAlphaComponent(0.85)).setFill()
+            UIBezierPath(roundedRect: boxRect, cornerRadius: font.pointSize * 0.3).fill()
+        }
+        string.draw(with: CGRect(x: boxRect.minX + inset, y: boxRect.minY + inset / 2, width: textSize.width, height: room.height),
+                    options: options, context: nil)
+    }.cgImage
+}
+
 /// Renders the collage into a Live Photo pair: a 30 fps .mov (H.264, or HEVC above 1080 px wide) and a JPEG key photo
 /// of its middle frame, linked by a shared content identifier. `rects` are unit-square cells (see Layout.rects), one per item.
 /// The collage lasts min(`length`, longest clip span); shorter clips loop from their trim start, stills hold (2 s if all stills).
@@ -203,6 +261,11 @@ private func renderCollage(items: [CollageItem], rects: [CGRect], canvas: CGSize
         }
     }
     let frameFile = { (k: Int, i: Int) in framesDir.appendingPathComponent("\(k)-\(i).jpg") }
+    let captions: [CIImage?] = items.indices.map { k in // drawn at the cell's size, placed on the cell
+        captionImage(items[k].caption, size: CGSize(width: cells[k].width.rounded(), height: cells[k].height.rounded())).map {
+            CIImage(cgImage: $0).transformed(by: CGAffineTransform(translationX: cells[k].minX, y: cells[k].minY))
+        }
+    }
     let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
     // CIColor needs RGB components; the default black is a greyscale CGColor.
     let background = CIColor(cgColor: style.background.converted(to: colorSpace, intent: .defaultIntent, options: nil) ?? style.background)
@@ -212,9 +275,10 @@ private func renderCollage(items: [CollageItem], rects: [CGRect], canvas: CGSize
         for k in items.indices {
             let clip = cells[k]
             // A clip frame was encoded from clip.integral's origin (see cellFrames).
-            guard let content = stills[k] ?? clipFrames[k].flatMap({ CIImage(contentsOf: frameFile(k, i % $0)) })?
+            guard var content = stills[k] ?? clipFrames[k].flatMap({ CIImage(contentsOf: frameFile(k, i % $0)) })?
                 .transformed(by: CGAffineTransform(translationX: clip.integral.minX, y: clip.integral.minY)).cropped(to: clip)
             else { throw CollageError("Item \(k + 1) has no picture.") }
+            if let caption = captions[k] { content = caption.composited(over: content).cropped(to: clip) }
             if radius > 0 {
                 let mask = CIFilter(name: "CIRoundedRectangleGenerator", parameters: ["inputExtent": CIVector(cgRect: clip), "inputRadius": radius, "inputColor": CIColor.white])!.outputImage!
                 image = content.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: image, kCIInputMaskImageKey: mask])

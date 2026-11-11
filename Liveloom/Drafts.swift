@@ -13,6 +13,7 @@ struct Draft: Codable {
         var brightness, contrast, saturation: Double
         var quarterTurns: Int
         var flipped: Bool
+        var caption: Caption? // absent in drafts saved before captions
     }
     var id: UUID
     var saved: Date
@@ -54,7 +55,7 @@ func saveDraft(id: UUID? = nil, items: [CollageItem], layout: Layout, aspect: Ca
             draft.items.append(Draft.Item(file: name, isVideo: item.video != nil, isLivePhoto: item.isLivePhoto, zoom: item.zoom,
                                           offset: item.offset, trimStart: item.trimStart, trimEnd: item.trimEnd, filter: item.filter,
                                           brightness: item.brightness, contrast: item.contrast, saturation: item.saturation,
-                                          quarterTurns: item.quarterTurns, flipped: item.flipped))
+                                          quarterTurns: item.quarterTurns, flipped: item.flipped, caption: item.caption))
         }
         if let thumb = items.first?.shown {
             let size = CGSize(width: 160, height: 160 * thumb.size.height / max(thumb.size.width, 1))
@@ -108,6 +109,7 @@ func openDraft(_ draft: Draft) async throws -> [CollageItem] {
             item.zoom = d.zoom; item.offset = d.offset; item.filter = d.filter
             item.brightness = d.brightness; item.contrast = d.contrast; item.saturation = d.saturation
             item.quarterTurns = d.quarterTurns; item.flipped = d.flipped
+            item.caption = d.caption ?? Caption()
             if d.isVideo {
                 item.trimStart = min(d.trimStart, item.duration); item.trimEnd = min(d.trimEnd, item.duration)
                 if item.trimStart > 0 { item.thumb = try await CollageItem.frame(of: url, at: item.trimStart) } // as the editor leaves it
