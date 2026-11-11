@@ -382,6 +382,37 @@ final class ExportTests: XCTestCase {
         for url in [out.photo, out.video] { try? FileManager.default.removeItem(at: url) }
     }
 
+    func testSaveAsPhotoIsTheKeyFrameAsAPlainStill() async throws {
+        // A 2 s clip, red then blue: the key frame (the middle, 1.0 s) is blue, as in the Live Photo's key photo.
+        let clip = try await CollageItem(video: try await makeVideo([(.red, 1), (.blue, 1)]))
+        let items = [clip, try stillItem(quadrants())], rects = Layout.templates(count: 2)[0].rects
+        let canvas = ExportQuality.uhd.canvas(.square)
+        let photo = try await exportPhoto(items: items, rects: rects, canvas: canvas)
+        let live = try await exportLivePhoto(items: items, rects: rects, canvas: canvas)
+        defer { for url in [photo, live.photo, live.video] { try? FileManager.default.removeItem(at: url) } }
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(photo as CFURL, nil))
+        let props = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+        XCTAssertEqual(props[kCGImagePropertyPixelWidth] as? Int, 2160)
+        XCTAssertEqual(props[kCGImagePropertyPixelHeight] as? Int, 2160)
+        XCTAssertNil(props[kCGImagePropertyMakerAppleDictionary], "a plain still must not carry the Live Photo identifier")
+        let still = bitmap(try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil)))
+        let key = bitmap(try XCTUnwrap(CGImageSourceCreateImageAtIndex(try XCTUnwrap(CGImageSourceCreateWithURL(live.photo as CFURL, nil)), 0, nil)))
+        let cell = cellFrame(rects[0], in: canvas, gap: CollageStyle().gap(canvas.width)).insetBy(dx: 40, dy: 40)
+        let a = mean(samples(still, cell))
+        XCTAssert(a[2] > 0.7 && a[0] < 0.3, "key frame should be blue, got \(a)")
+        XCTAssertLessThan(distance(a, mean(samples(key, cell))), 0.05, "photo differs from the Live Photo's key photo")
+
+        guard PHPhotoLibrary.authorizationStatus(for: .readWrite) == .authorized else {
+            return XCTFail("Photos access not granted. Run: xcrun simctl privacy <udid> grant photos com.kleash.liveloom")
+        }
+        let id = try await savePhoto(photo)
+        let asset = try XCTUnwrap(PHAsset.fetchAssets(withLocalIdentifiers: [id], options: nil).firstObject)
+        XCTAssertEqual(asset.mediaType, .image)
+        XCTAssertFalse(asset.mediaSubtypes.contains(.photoLive))
+        XCTAssertEqual(asset.pixelWidth, 2160)
+        XCTAssertEqual(asset.pixelHeight, 2160)
+    }
+
     // MARK: Quality and length
 
     func test4KExportIsHEVCLivePhoto() async throws {

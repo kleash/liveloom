@@ -134,6 +134,18 @@ func cellLook(_ media: CIImage, _ item: CollageItem, cell: CGRect? = nil) -> CII
 /// `progress` gets the fraction done and the stage running ("Preparing clip 2 of 6", "Composing frames").
 func exportLivePhoto(items: [CollageItem], rects: [CGRect], canvas: CGSize, style: CollageStyle = CollageStyle(), length: Double = 3,
                      progress: @escaping (Double, String) -> Void = { _, _ in }) async throws -> (photo: URL, video: URL) {
+    let out = try await renderCollage(items: items, rects: rects, canvas: canvas, style: style, length: length, keyOnly: false, progress: progress)
+    return (out.photo, out.video!)
+}
+
+/// The Live Photo's key photo alone (the frame it shows when not playing) as a plain JPEG still, decoding only that frame of each clip.
+func exportPhoto(items: [CollageItem], rects: [CGRect], canvas: CGSize, style: CollageStyle = CollageStyle(), length: Double = 3,
+                 progress: @escaping (Double, String) -> Void = { _, _ in }) async throws -> URL {
+    try await renderCollage(items: items, rects: rects, canvas: canvas, style: style, length: length, keyOnly: true, progress: progress).photo
+}
+
+private func renderCollage(items: [CollageItem], rects: [CGRect], canvas: CGSize, style: CollageStyle, length: Double, keyOnly: Bool,
+                           progress: @escaping (Double, String) -> Void) async throws -> (photo: URL, video: URL?) {
     precondition(items.count == rects.count)
     let id = UUID().uuidString
     let videoURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(id).mov")
@@ -148,6 +160,7 @@ func exportLivePhoto(items: [CollageItem], rects: [CGRect], canvas: CGSize, styl
     let spans = items.filter { $0.video != nil }.map { $0.trimEnd - $0.trimStart }
     let duration = spans.isEmpty ? 2.0 : min(length, spans.max()!)
     let frameCount = max(1, Int((duration * 30).rounded()))
+    let keyIndex = frameCount / 2
 
     // Every cell is rendered through cellLook up front: stills once, clips one at a time into cell-sized JPEG files on
     // disk, so only one decoder (and its 4K buffers) is ever alive and memory doesn't grow with the collage length.
@@ -162,8 +175,9 @@ func exportLivePhoto(items: [CollageItem], rects: [CGRect], canvas: CGSize, styl
     // Progress is split by estimated work: a decoded clip frame costs about a tenth of an HD output frame, and an output
     // frame scales with the canvas pixels.
     // shortcut: weights measured on the simulator (software HEVC); recalibrate from device timings if the bar visibly jumps.
-    let decodeWork = Double(clipFrames.compactMap { $0 }.reduce(0, +))
-    let composeWork = Double(frameCount) * 10 * canvas.width * canvas.height / (1080 * 1920)
+    // keyOnly decodes just the key index's frame of each clip and composes one frame.
+    let decodeWork = Double(keyOnly ? clipFrames.compactMap { $0 }.count : clipFrames.compactMap { $0 }.reduce(0, +))
+    let composeWork = Double(keyOnly ? 1 : frameCount) * 10 * canvas.width * canvas.height / (1080 * 1920)
     let clipShare = decodeWork / (decodeWork + composeWork)
     var done = 0.0, clip = 0
     let clipCount = clipFrames.compactMap { $0 }.count
@@ -180,15 +194,56 @@ func exportLivePhoto(items: [CollageItem], rects: [CGRect], canvas: CGSize, styl
             clip += 1
             let stage = "Preparing clip \(clip) of \(clipCount)"
             progress(doneSoFar, stage)
-            try await cellFrames(url, item: item, index: k, cell: cells[k], count: count, to: framesDir) { f in
-                progress(clipShare * (done + f * Double(count)) / decodeWork, stage)
+            let from = keyOnly ? keyIndex % count : 0, work = Double(keyOnly ? 1 : count)
+            try await cellFrames(url, item: item, index: k, cell: cells[k], frames: from..<(keyOnly ? from + 1 : count), to: framesDir) { f in
+                progress(clipShare * (done + f * work) / decodeWork, stage)
             }
-            done += Double(count)
+            done += work
         }
     }
     let frameFile = { (k: Int, i: Int) in framesDir.appendingPathComponent("\(k)-\(i).jpg") }
+    let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    // CIColor needs RGB components; the default black is a greyscale CGColor.
+    let background = CIColor(cgColor: style.background.converted(to: colorSpace, intent: .defaultIntent, options: nil) ?? style.background)
+    /// Output frame `i`: every cell over the background.
+    func compose(_ i: Int) throws -> CIImage {
+        var image = CIImage(color: background).cropped(to: canvasRect)
+        for k in items.indices {
+            let clip = cells[k]
+            // A clip frame was encoded from clip.integral's origin (see cellFrames).
+            guard let content = stills[k] ?? clipFrames[k].flatMap({ CIImage(contentsOf: frameFile(k, i % $0)) })?
+                .transformed(by: CGAffineTransform(translationX: clip.integral.minX, y: clip.integral.minY)).cropped(to: clip)
+            else { throw CollageError("Item \(k + 1) has no picture.") }
+            if radius > 0 {
+                let mask = CIFilter(name: "CIRoundedRectangleGenerator", parameters: ["inputExtent": CIVector(cgRect: clip), "inputRadius": radius, "inputColor": CIColor.white])!.outputImage!
+                image = content.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: image, kCIInputMaskImageKey: mask])
+            } else {
+                image = content.composited(over: image)
+            }
+        }
+        return image
+    }
+    /// The key photo JPEG; for a Live Photo, MakerApple tag 17 carries the content identifier, which pairs it with the video.
+    func writePhoto(_ image: CGImage?, live: Bool) throws {
+        guard let image, let dest = CGImageDestinationCreateWithURL(photoURL as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
+        else { throw CollageError("Couldn't create the key photo.") }
+        var props: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: 0.92]
+        if live { props[kCGImagePropertyMakerAppleDictionary] = ["17": id] }
+        CGImageDestinationAddImage(dest, image, props as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { throw CollageError("Couldn't write the key photo.") }
+    }
 
-    let keyIndex = frameCount / 2
+    if keyOnly {
+        do {
+            try writePhoto(ciContext.createCGImage(try compose(keyIndex), from: canvasRect, format: .RGBA8, colorSpace: colorSpace), live: false)
+        } catch {
+            try? FileManager.default.removeItem(at: photoURL)
+            throw error
+        }
+        progress(1, "Composing the photo")
+        return (photoURL, nil)
+    }
+
     let keyTime = CMTime(value: CMTimeValue(keyIndex), timescale: 30)
 
     let writer = try AVAssetWriter(outputURL: videoURL, fileType: .mov)
@@ -235,9 +290,6 @@ func exportLivePhoto(items: [CollageItem], rects: [CGRect], canvas: CGSize, styl
         metaInput.markAsFinished()
 
         var keyImage: CGImage?
-        let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
-        // CIColor needs RGB components; the default black is a greyscale CGColor.
-        let background = CIColor(cgColor: style.background.converted(to: colorSpace, intent: .defaultIntent, options: nil) ?? style.background)
         for i in 0..<frameCount {
             try Task.checkCancellation()
             while !videoInput.isReadyForMoreMediaData {
@@ -245,21 +297,7 @@ func exportLivePhoto(items: [CollageItem], rects: [CGRect], canvas: CGSize, styl
                 try await Task.sleep(nanoseconds: 2_000_000)
             }
             try autoreleasepool {
-                var image = CIImage(color: background).cropped(to: canvasRect)
-                for k in items.indices {
-                    let clip = cells[k]
-                    // A clip frame was encoded from clip.integral's origin (see cellFrames).
-                    guard let content = stills[k] ?? clipFrames[k].flatMap({ CIImage(contentsOf: frameFile(k, i % $0)) })?
-                        .transformed(by: CGAffineTransform(translationX: clip.integral.minX, y: clip.integral.minY)).cropped(to: clip)
-                    else { throw CollageError("Item \(k + 1) has no picture.") }
-                    if radius > 0 {
-                        let mask = CIFilter(name: "CIRoundedRectangleGenerator", parameters: ["inputExtent": CIVector(cgRect: clip), "inputRadius": radius, "inputColor": CIColor.white])!.outputImage!
-                        image = content.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: image, kCIInputMaskImageKey: mask])
-                    } else {
-                        image = content.composited(over: image)
-                    }
-                }
-
+                let image = try compose(i)
                 var buffer: CVPixelBuffer?
                 guard let pool = adaptor.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess, let buffer
                 else { throw writer.error ?? CollageError("Couldn't allocate a frame.") }
@@ -276,14 +314,7 @@ func exportLivePhoto(items: [CollageItem], rects: [CGRect], canvas: CGSize, styl
         await writer.finishWriting()
         guard writer.status == .completed else { throw writer.error ?? CollageError("Couldn't finish the video.") }
 
-        // Key photo: MakerApple tag 17 carries the same content identifier, which is what pairs it with the video.
-        guard let keyImage, let dest = CGImageDestinationCreateWithURL(photoURL as CFURL, UTType.jpeg.identifier as CFString, 1, nil)
-        else { throw CollageError("Couldn't create the key photo.") }
-        CGImageDestinationAddImage(dest, keyImage, [
-            kCGImagePropertyMakerAppleDictionary: ["17": id],
-            kCGImageDestinationLossyCompressionQuality: 0.92,
-        ] as CFDictionary)
-        guard CGImageDestinationFinalize(dest) else { throw CollageError("Couldn't write the key photo.") }
+        try writePhoto(keyImage, live: true)
     } catch {
         if writer.status == .writing { writer.cancelWriting() }
         try? FileManager.default.removeItem(at: videoURL)
@@ -293,10 +324,10 @@ func exportLivePhoto(items: [CollageItem], rects: [CGRect], canvas: CGSize, styl
     return (photoURL, videoURL)
 }
 
-/// Writes `count` JPEGs `<k>-<i>.jpg` into `dir`, one per output frame (30 fps from the trim start) of clip `url`: the finished
+/// Writes JPEGs `<k>-<i>.jpg` into `dir` for each `i` in `frames`, one per output frame (30 fps from the trim start) of clip `url`: the finished
 /// cell (cellLook into `cell`, Core Image canvas coordinates) covering `cell.integral` moved to the origin. Decoded at no more
 /// than the size the cell shows it, in 8-bit SDR BT.709 so HDR (HLG / Dolby Vision) clips are tone-mapped rather than washed out.
-private func cellFrames(_ url: URL, item: CollageItem, index k: Int, cell: CGRect, count: Int, to dir: URL,
+private func cellFrames(_ url: URL, item: CollageItem, index k: Int, cell: CGRect, frames: Range<Int>, to dir: URL,
                         progress: (Double) -> Void) async throws {
     let asset = AVURLAsset(url: url)
     let reader: AVAssetReader, output: AVAssetReaderTrackOutput, transform: CGAffineTransform
@@ -322,7 +353,7 @@ private func cellFrames(_ url: URL, item: CollageItem, index k: Int, cell: CGRec
             settings[kCVPixelBufferHeightKey as String] = Int((natural.height * scale / 2).rounded(.up)) * 2
         }
         reader = try AVAssetReader(asset: asset)
-        reader.timeRange = CMTimeRange(start: CMTime(seconds: item.trimStart, preferredTimescale: 600),
+        reader.timeRange = CMTimeRange(start: CMTime(seconds: item.trimStart + Double(frames.lowerBound) / 30, preferredTimescale: 600),
                                        end: CMTime(seconds: item.trimEnd, preferredTimescale: 600))
         output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
         output.alwaysCopiesSampleData = false
@@ -335,7 +366,7 @@ private func cellFrames(_ url: URL, item: CollageItem, index k: Int, cell: CGRec
 
     let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
     var pts = -Double.infinity
-    for i in 0..<count {
+    for i in frames {
         try Task.checkCancellation()
         let file = dir.appendingPathComponent("\(k)-\(i).jpg")
         try autoreleasepool {
@@ -358,19 +389,24 @@ private func cellFrames(_ url: URL, item: CollageItem, index k: Int, cell: CGRec
                     .transformed(by: CGAffineTransform(translationX: -cell.integral.minX, y: -cell.integral.minY))
                 try ciContext.writeJPEGRepresentation(of: image, to: file, colorSpace: sRGB,
                                                       options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.9])
-            } else if i > 0 {
+            } else if i > frames.lowerBound {
                 try FileManager.default.copyItem(at: dir.appendingPathComponent("\(k)-\(i - 1).jpg"), to: file) // hold the last frame
             } else {
                 throw CollageError("Item \(k + 1) has no frames in the selected range.")
             }
         }
-        progress(Double(i + 1) / Double(count))
+        progress(Double(i + 1 - frames.lowerBound) / Double(frames.count))
     }
 }
 
 /// Saves the pair as one Live Photo asset and returns its local identifier.
 func saveLivePhoto(photo: URL, video: URL) async throws -> String {
     try await saveToPhotos([(.photo, photo), (.pairedVideo, video)])
+}
+
+/// Saves the rendered still as a plain photo and returns its local identifier.
+func savePhoto(_ photo: URL) async throws -> String {
+    try await saveToPhotos([(.photo, photo)])
 }
 
 /// Saves the rendered clip as a plain video and returns its local identifier.

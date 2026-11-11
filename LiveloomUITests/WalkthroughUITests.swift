@@ -72,14 +72,22 @@ final class WalkthroughUITests: XCTestCase {
         reveal(el("pickButton"))
     }
 
-    /// Taps Create, records the export stages, then checks the result screen fits the window and Done closes it.
-    func createAndCheckResult(_ name: String, file: StaticString = #filePath, line: UInt = #line) {
+    /// Taps Create (or `menuItem` from the More menu), records the export stages, then checks the result screen fits the
+    /// window and Done closes it.
+    func createAndCheckResult(_ name: String, menuItem: String? = nil, saved: String = "Saved to Photos",
+                              file: StaticString = #filePath, line: UInt = #line) {
         let create = el("createButton")
         reveal(create)
-        create.tap()
+        if let menuItem {
+            el("moreExportsButton").tap()
+            XCTAssertTrue(app.buttons[menuItem].waitForExistence(timeout: 5), "\(menuItem) missing from More", file: file, line: line)
+            app.buttons[menuItem].tap()
+        } else {
+            create.tap()
+        }
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let exportStage = el("exportStage"), result = el("resultView")
-        XCTAssertTrue(exportStage.waitForExistence(timeout: 10), "export stage missing", file: file, line: line)
+        XCTAssertTrue(exportStage.waitForExistence(timeout: 10) || result.exists, "export stage missing", file: file, line: line)
         var stages: [String] = []
         let deadline = Date().addingTimeInterval(240)
         while Date() < deadline && !result.exists && !el("statusLabel").label.hasPrefix("Error") {
@@ -96,9 +104,11 @@ final class WalkthroughUITests: XCTestCase {
             sleep(2)
         }
         print("LL export stages \(name): \(stages)")
-        XCTAssertTrue(stages.contains { ["Preparing", "Composing", "Saving"].contains(where: $0.hasPrefix) }, "no export stage shown: \(stages)", file: file, line: line)
+        if menuItem == nil { // a one-frame photo can finish between polls
+            XCTAssertTrue(stages.contains { ["Preparing", "Composing", "Saving"].contains(where: $0.hasPrefix) }, "no export stage shown: \(stages)", file: file, line: line)
+        }
         guard result.waitForExistence(timeout: 5) else { return XCTFail("result screen missing: \(el("statusLabel").label)", file: file, line: line) }
-        XCTAssertEqual(el("resultStatus").label, "Saved to Photos", file: file, line: line)
+        XCTAssertEqual(el("resultStatus").label, saved, file: file, line: line)
         sleep(2) // let the Live Photo load and start playing
         let f = result.frame
         print("LL result \(name): \(f) in window \(window)")
@@ -299,6 +309,9 @@ final class WalkthroughUITests: XCTestCase {
         app.buttons["HD"].tap()
         XCTAssertTrue(app.buttons["HD"].isSelected)
         createAndCheckResult("HD")
+        // 9d. Save as Photo, from the More menu beside Create; the buttons stay on one row
+        XCTAssertEqual(el("createButton").frame.midY, el("moreExportsButton").frame.midY, accuracy: 2, "export buttons wrapped")
+        createAndCheckResult("photo", menuItem: "Save as Photo", saved: "Photo saved to Photos")
 
         // 10. Landscape
         reveal(el("pickButton"))

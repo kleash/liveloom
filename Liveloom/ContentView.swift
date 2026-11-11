@@ -97,16 +97,22 @@ struct ContentView: View {
                         preview(layout).frame(maxHeight: min(max(560, visibleHeight * 0.62), visibleHeight - 32)).disabled(arranging)
                         autoArrangeControls
                         HStack {
-                            Button { exportTask = Task { await export(layout, asVideo: false) } } label: {
+                            Button { exportTask = Task { await export(layout, as: "Live Photo") } } label: {
                                 Label("Create Live Photo", systemImage: "livephoto").lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
                             }
                             .buttonStyle(.borderedProminent)
                             .accessibilityIdentifier("createButton")
-                            Button { exportTask = Task { await export(layout, asVideo: true) } } label: {
-                                Label("Save as Video", systemImage: "video").lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
+                            Menu {
+                                Button("Save as Video", systemImage: "video") { exportTask = Task { await export(layout, as: "Video") } }
+                                    .accessibilityIdentifier("saveVideoButton")
+                                Button("Save as Photo", systemImage: "photo") { exportTask = Task { await export(layout, as: "Photo") } }
+                                    .accessibilityIdentifier("savePhotoButton")
+                            } label: {
+                                Label("More", systemImage: "ellipsis.circle").lineLimit(1)
                             }
                             .buttonStyle(.bordered)
-                            .accessibilityIdentifier("saveVideoButton")
+                            .fixedSize()
+                            .accessibilityIdentifier("moreExportsButton")
                         }
                         .disabled(progress != nil)
                         Button("Save Draft", systemImage: "square.and.arrow.down.on.square") { saveCurrentDraft(layout) }
@@ -401,7 +407,8 @@ struct ContentView: View {
     }
 
     /// Renders the collage once; saves it as a Live Photo, or as a plain video.
-    private func export(_ layout: Layout, asVideo: Bool) async {
+    /// `kind` is "Live Photo", "Video" or "Photo".
+    private func export(_ layout: Layout, as kind: String) async {
         progress = 0
         stage = ""
         status = "Creating…"
@@ -409,22 +416,30 @@ struct ContentView: View {
         UIApplication.shared.isIdleTimerDisabled = true // a long 4K export must not be cut short by auto-lock
         defer { UIApplication.shared.isIdleTimerDisabled = idle }
         removeExported()
+        let report = { (p: Double, s: String) in Task { @MainActor in if progress != nil { progress = p; stage = s } } }
+        let canvas = quality.canvas(aspect)
         do {
-            let out = try await exportLivePhoto(items: items, rects: layout.rects, canvas: quality.canvas(aspect), style: style, length: length) { p, s in
-                Task { @MainActor in if progress != nil { progress = p; stage = s } }
-            }
-            stage = "Saving to Photos"
-            if asVideo {
-                try? FileManager.default.removeItem(at: out.photo)
-                exported = [out.video] // Photos copies it; the result screen still reads it
-                _ = try await saveVideo(out.video)
-                status = "Video saved to Photos"
+            if kind == "Photo" {
+                let photo = try await exportPhoto(items: items, rects: layout.rects, canvas: canvas, style: style, length: length) { report($0, $1) }
+                exported = [photo] // Photos copies it; the result screen still reads it
+                stage = "Saving to Photos"
+                _ = try await savePhoto(photo)
+                status = "Photo saved to Photos"
             } else {
-                exported = [out.photo, out.video]
-                _ = try await saveLivePhoto(photo: out.photo, video: out.video)
-                status = "Saved to Photos"
+                let out = try await exportLivePhoto(items: items, rects: layout.rects, canvas: canvas, style: style, length: length) { report($0, $1) }
+                stage = "Saving to Photos"
+                if kind == "Video" {
+                    try? FileManager.default.removeItem(at: out.photo)
+                    exported = [out.video]
+                    _ = try await saveVideo(out.video)
+                    status = "Video saved to Photos"
+                } else {
+                    exported = [out.photo, out.video]
+                    _ = try await saveLivePhoto(photo: out.photo, video: out.video)
+                    status = "Saved to Photos"
+                }
             }
-            savedAs = asVideo ? "Video" : "Live Photo"
+            savedAs = kind
         } catch {
             status = Task.isCancelled ? "Error: export stopped because Liveloom left the screen. Keep the app open until it finishes."
                 : "Error: \(error.localizedDescription)"
