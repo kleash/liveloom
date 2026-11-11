@@ -28,7 +28,9 @@ struct ContentView: View {
     @State private var keep = 6
     @State private var arranging = false
     @State private var claudeNote = ""
-    @State private var undo: (items: [CollageItem], layout: Layout?)?
+    @State private var undo: (items: [CollageItem], layout: Layout?, selection: [PhotosPickerItem])?
+    @State private var loadedSelection: [PhotosPickerItem] = [] // the picks the items already reflect, so setting `selection` to it doesn't reload
+    @State private var pickOf: [UUID: PhotosPickerItem] = [:] // each loaded item's pick, by item id
     @State private var exported: [URL] = [] // the last export's files, kept while the result screen shows them
     @State private var visibleHeight: CGFloat = 560
     @State private var quality = ExportQuality.hd
@@ -170,9 +172,30 @@ struct ContentView: View {
         .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
             if let i = editing, i < items.count, let layout {
                 let cell = cellFrame(layout.rects[i], in: aspect.size, gap: style.gap(aspect.size.width))
-                ItemEditor(item: $items[i], cellAspect: cell.width / cell.height, maxSpan: length, proxy: proxies[items[i].id], instruction: instruction)
+                ItemEditor(item: $items[i], cellAspect: cell.width / cell.height, maxSpan: length, proxy: proxies[items[i].id], instruction: instruction,
+                           onRemove: items.count > 2 ? { remove(i) } : nil)
             }
         }
+    }
+
+    /// Removes item `i`; its cell's neighbours close the gap, and Undo brings back the item, layout and picker selection.
+    private func remove(_ i: Int) {
+        guard let layout, items.count > 2 else { return }
+        let item = items[i]
+        setUndo((items, layout, selection))
+        if let pick = pickOf[item.id] { selection.removeAll { $0 == pick } }
+        loadedSelection = selection
+        var rest = items
+        rest.remove(at: i)
+        withAnimation(reduceMotion ? .easeInOut : .spring(duration: 0.6)) { setItems(rest, layout: layout.removing(cell: i)) }
+        claudeNote = "Removed 1 \(item.video == nil ? "photo" : "clip")."
+    }
+
+    /// Replaces the Undo snapshot, deleting the files of items that neither it nor the collage still holds.
+    private func setUndo(_ new: (items: [CollageItem], layout: Layout?, selection: [PhotosPickerItem])) {
+        let kept = Set((items + new.items).map(\.id))
+        removeFiles((undo?.items ?? []).filter { !kept.contains($0.id) })
+        undo = new
     }
 
     private func setItems(_ new: [CollageItem], layout newLayout: Layout?) {
@@ -267,16 +290,18 @@ struct ContentView: View {
                 if let undo, !arranging {
                     Button("Undo") {
                         setItems(undo.items, layout: undo.layout)
+                        selection = undo.selection
+                        loadedSelection = undo.selection
                         self.undo = nil
                         claudeNote = ""
                     }
                     .accessibilityIdentifier("autoArrangeUndo")
                 }
             }
-            if !hasKey {
+            if !claudeNote.isEmpty {
+                Text(claudeNote).font(.caption).accessibilityIdentifier("claudeNote")
+            } else if !hasKey {
                 Text("Save a Claude API key (sparkles button) to use Auto-arrange.").font(.caption).foregroundStyle(.secondary)
-            } else if !claudeNote.isEmpty {
-                Text(claudeNote).font(.caption)
             }
         }
     }
@@ -285,13 +310,13 @@ struct ContentView: View {
         guard let key = APIKeyStore.load() else { hasKey = false; return }
         arranging = true
         defer { arranging = false }
-        let snapshot = (items: items, layout: layout) // what Claude sees; the picker and preview are disabled meanwhile
+        let snapshot = (items: items, layout: layout, selection: selection) // what Claude sees; the picker and preview are disabled meanwhile
         let keepCount = keepBest || items.count > 12 ? min(keep, items.count) : nil
         do {
             let request = try arrangeRequest(items: snapshot.items, aspect: aspect, instruction: instruction, keep: keepCount, apiKey: key)
             let arrangement = try await requestArrangement(request)
             let arranged = try applying(arrangement, to: snapshot.items, keep: keepCount)
-            undo = snapshot
+            setUndo(snapshot)
             withAnimation(reduceMotion ? .easeInOut : .spring(duration: 0.6)) { setItems(arranged.items, layout: arranged.layout) }
             claudeNote = arrangement.reason
         } catch {
@@ -409,7 +434,7 @@ struct ContentView: View {
                 : p.supportedContentTypes.contains { $0.conforms(to: .movie) } ? "Video" : "Photo", nil)
         }
         defer { if !Task.isCancelled { loading = [] } } // a cancelled load was replaced; the new one owns `loading`
-        guard !picks.isEmpty || !items.isEmpty else { return }
+        guard picks != loadedSelection, !picks.isEmpty || !items.isEmpty else { return }
         status = "Loading…"
         let loaded: [CollageItem]
         do {
@@ -425,6 +450,8 @@ struct ContentView: View {
         keep = min(6, loaded.count)
         setItems(loaded, layout: nil)
         undo = nil
+        loadedSelection = picks
+        pickOf = Dictionary(uniqueKeysWithValues: zip(loaded.map(\.id), picks))
         claudeNote = ""
         let stills = picks.indices.filter { picks[$0].supportedContentTypes.contains { $0.conforms(to: .livePhoto) } && !loaded[$0].isLivePhoto }
         status = !stills.isEmpty ? "Couldn't read the video of Live Photo \(stills.map { "\($0 + 1)" }.joined(separator: ", ")), so it's used as a still."

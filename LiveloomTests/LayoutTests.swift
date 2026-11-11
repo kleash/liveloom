@@ -90,6 +90,37 @@ final class LayoutTests: XCTestCase {
         check("axis")
     }
 
+    func testRemovingCellReflowsOnlyItsBand() {
+        let l = Layout(bandsAreRows: true, bands: [.init(weight: 2, cells: [1, 3]), .init(weight: 1, cells: [1, 2, 1]), .init(weight: 1, cells: [1])])
+        let r = l.rects
+        // Cell 3 (middle of band 1): its neighbours keep their 1:1 ratio and fill the band; bands 0 and 2 are unchanged.
+        let a = l.removing(cell: 3)
+        XCTAssertEqual(a.bands.map(\.cells), [[1, 3], [1, 1], [1]])
+        XCTAssertEqual(a.bands.map(\.weight), [2, 1, 1])
+        assertTiling(a.rects, "removing 3")
+        XCTAssertEqual(Array(a.rects[0..<2]), Array(r[0..<2]))
+        XCTAssertEqual(a.rects[2].width, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(a.rects[2].minY, r[2].minY, accuracy: 1e-9)
+        XCTAssertEqual(a.rects[4], r[5]) // later cells shift down by one index
+        // The only cell of a band: the band goes and the others share its space in their 2:1 ratio.
+        let b = l.removing(cell: 5)
+        XCTAssertEqual(b.bands.map(\.cells), [[1, 3], [1, 2, 1]])
+        assertTiling(b.rects, "removing 5")
+        XCTAssertEqual(b.rects[0].height / b.rects[2].height, 2, accuracy: 1e-9)
+        XCTAssertEqual(b.rects.map(\.width), Array(r[0..<5]).map(\.width))
+        // Every cell of every template, axis either way.
+        for n in [3, 7, 12] {
+            for t in Layout.templates(count: n) {
+                for i in 0..<n {
+                    let m = t.removing(cell: i)
+                    XCTAssertEqual(m.cellCount, n - 1)
+                    XCTAssertEqual(m.bandsAreRows, t.bandsAreRows)
+                    assertTiling(m.rects, "n=\(n) removing \(i)")
+                }
+            }
+        }
+    }
+
     func testSavedTemplatesRoundTripAndMatchCount() throws {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: "LayoutTests"))
         defaults.removePersistentDomain(forName: "LayoutTests")

@@ -77,6 +77,21 @@ struct Layout: Equatable, Codable {
         bands[b].cells.removeLast()
     }
 
+    /// Without cell `i` (counted band by band, as in `rects`): its band neighbours share its space in their weight ratio,
+    /// and a band left empty is dropped so the other bands share its space. Everything else is unchanged.
+    func removing(cell i: Int) -> Layout {
+        var l = self, j = i
+        for b in bands.indices {
+            guard j >= bands[b].cells.count else {
+                l.bands[b].cells.remove(at: j)
+                if l.bands[b].cells.isEmpty { l.bands.remove(at: b) }
+                return l
+            }
+            j -= bands[b].cells.count
+        }
+        return l
+    }
+
     /// The user's saved templates (JSON in UserDefaults).
     static func saved(_ defaults: UserDefaults = .standard) -> [Layout] {
         defaults.data(forKey: "savedTemplates").flatMap { try? JSONDecoder().decode([Layout].self, from: $0) } ?? []

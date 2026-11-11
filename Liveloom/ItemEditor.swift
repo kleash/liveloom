@@ -46,6 +46,7 @@ struct ItemEditor: View {
     var maxSpan: Double = 3 // the collage length
     var proxy: URL? // the clip's small preview copy, played over the selected range
     var instruction = "" // the collage's Auto-arrange instruction, also used for caption ideas
+    var onRemove: (() -> Void)? // removes the item from the collage; nil (Remove disabled) when only 2 items are left
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var zoomStart: CGFloat? // reset by SwiftUI when a gesture ends or is cancelled
@@ -97,7 +98,18 @@ struct ItemEditor: View {
             .navigationTitle(item.video == nil ? "Edit Photo" : "Edit Clip")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                Button("Done") { dismiss() }.accessibilityIdentifier("editorDone")
+                ToolbarItem(placement: .topBarLeading) {
+                    // An HStack label: the toolbar would show a Label's icon alone.
+                    Button(role: .destructive) { onRemove?() } label: { HStack(spacing: 4) { Image(systemName: "trash"); Text("Remove") } }
+                        .tint(.red)
+                        .accessibilityLabel("Remove")
+                        .disabled(onRemove == nil)
+                        .accessibilityHint(onRemove == nil ? "A collage needs at least 2 items." : "Removes this item; the layout closes the gap.")
+                        .accessibilityIdentifier("removeItemButton")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { dismiss() }.accessibilityIdentifier("editorDone")
+                }
             }
         }
     }

@@ -334,6 +334,27 @@ final class WalkthroughUITests: XCTestCase {
         XCTAssertEqual(el("createButton").frame.midY, el("moreExportsButton").frame.midY, accuracy: 2, "export buttons wrapped")
         createAndCheckResult("photo", menuItem: "Save as Photo", saved: "Photo saved to Photos")
 
+        // 9e. Remove a cell from its editor (the layout closes the gap), then Undo brings it back
+        reveal(cell1)
+        cell1.tap()
+        let remove = el("removeItemButton")
+        XCTAssertTrue(remove.waitForExistence(timeout: 5), "Remove missing from the editor")
+        XCTAssertTrue(remove.isEnabled, "Remove disabled with 4 items")
+        shot("editor-remove")
+        remove.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5), "Remove didn't close the editor")
+        XCTAssertTrue(el("cell-3").waitForNonExistence(timeout: 5), "still 4 cells after Remove")
+        for i in 0..<3 { XCTAssertTrue(el("cell-\(i)").exists, "cell-\(i) missing after Remove") }
+        XCTAssertTrue(el("claudeNote").label.hasPrefix("Removed 1 "), "removal note: \(el("claudeNote").label)")
+        shot("removed-one")
+        let undo = el("autoArrangeUndo")
+        reveal(undo)
+        undo.tap()
+        XCTAssertTrue(el("cell-3").waitForExistence(timeout: 5), "Undo didn't bring the cell back")
+        XCTAssertFalse(el("cell-4").exists)
+        XCTAssertFalse(undo.exists, "Undo stayed after use")
+        shot("remove-undone")
+
         // 10. Landscape
         reveal(el("pickButton"))
         XCUIDevice.shared.orientation = .landscapeLeft
