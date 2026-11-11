@@ -52,7 +52,7 @@ final class DesignTests: XCTestCase {
             + #"{"item":2,"zoom":1.5,"offsetX":-0.5,"offsetY":0.25,"filter":"Noir","brightness":0.1,"contrast":1.2,"saturation":0.8,"quarterTurns":1,"flipped":true,"captionText":"Golden hour","captionPosition":"Top","captionSize":"L","captionLook":"Dark bar"},"#
             + item(0) + "," + item(1, filter: "Instant") + "],"
             + #""overlays":["# + layer("text", "Summer days", place: "Footer", animation: "Typewriter") + "," + layer("emoji", "🌞") + "," + layer("shape", "", shape: "star") + "],"
-            + ##""backgroundHex":"#fdf0e0","gradientHex":"","spacing":6,"corners":12,"explanation":"The beach leads."}"##
+            + ##""backgroundHex":"#fdf0e0","gradientHex":"","spacing":6,"corners":12,"explanation":"The beach leads.","titleSpace":"none"}"##
     }
 
     private var freeDesign: String {
@@ -366,6 +366,66 @@ final class DesignTests: XCTestCase {
         f.backgroundHex = "#12"
         f.gradientHex = "#GGGGGG"
         XCTAssertEqual(try applying(f, to: try state(3), aspect: .story).free?.background, [FreeTemplate.Family.polaroidScatter.background[0]])
+    }
+
+    /// Title space: in the catalogue and schema, applied to free and grid layouts, and a header title then sits on backdrop.
+    func testTitleSpaceIsDescribedAndApplied() throws {
+        let body = try body(try designRequest(try state(8), aspect: .story, brief: "", apiKey: key))
+        let system = try XCTUnwrap(body["system"] as? String)
+        for phrase in ["\"titleSpace\"", "reserve title space", "text over photos must have a background bar", "never place text across two photos",
+                       "keep text off faces"] {
+            XCTAssertTrue(system.contains(phrase), phrase)
+        }
+        // Each family's line names the counts at which its photos stay large (measured, see FreeTemplateTests).
+        for f in FreeTemplate.Family.allCases {
+            let line = try XCTUnwrap(system.split(separator: "\n").first { $0.hasPrefix("- \(f.rawValue): ") }, f.rawValue)
+            XCTAssertTrue(line.contains(f.largePhotosUpTo >= 12 ? "2 to 12 items" : "Best for 2 to \(f.largePhotosUpTo) items"), String(line))
+        }
+        XCTAssertTrue(system.contains("- arches: ") && system.contains("prefer grid or slantedGrid"))
+        let schema = try XCTUnwrap(((body["output_config"] as? [String: Any])?["format"] as? [String: Any])?["schema"] as? [String: Any])
+        let property = try XCTUnwrap((schema["properties"] as? [String: [String: Any]])?["titleSpace"])
+        XCTAssertEqual(property["enum"] as? [String], ["none", "header", "footer", "both"])
+        XCTAssertTrue((schema["required"] as? [String] ?? []).contains("titleSpace"))
+
+        // Free: the template is generated below the header and the title is centred in the band, clear of every cell.
+        let s = try state(3)
+        let header = freeDesign.replacingOccurrences(of: #""explanation":"Pastel scrapbook."}"#, with: #""explanation":"Pastel scrapbook.","titleSpace":"header"}"#)
+        let out = try applying(try decode(header), to: s, aspect: .portrait)
+        XCTAssertEqual(out.style.titleSpace, .header)
+        XCTAssertEqual(out.free?.space, .header)
+        XCTAssertEqual(out.free?.cells, FreeTemplate(.polaroidScatter, count: 3, aspect: .portrait, titleSpace: .header).cells)
+        let title = try XCTUnwrap(out.overlays.first)
+        XCTAssertEqual(title.center.y, 0.07, accuracy: 1e-9)
+        XCTAssertEqual(title.background, .none, "text in title space needs no bar")
+        let canvas = CanvasAspect.portrait.size, box = overlaySize(title, width: canvas.width)
+        let text = CGRect(x: title.center.x * canvas.width - box.width / 2, y: title.center.y * canvas.height - box.height / 2, width: box.width, height: box.height)
+        for p in placedCells(.free(try XCTUnwrap(out.free)), in: canvas, style: out.style) {
+            XCTAssertFalse(p.frame.intersects(text), "cell \(p.item) \(p.frame) under the title \(text)")
+        }
+        XCTAssertEqual(design(of: out).titleSpace, "header")
+        assertSame(try applying(design(of: out), to: out, aspect: .portrait), out)
+        // Grid: the cells move below the header too; an unknown name is no title space.
+        let grid = try applying(try decode(gridDesign.replacingOccurrences(of: #""titleSpace":"none""#, with: #""titleSpace":"both""#)), to: s, aspect: .story)
+        XCTAssertEqual(grid.style.titleSpace, .both)
+        let cells = placedCells(.grid(grid.layout!.rects), in: CanvasAspect.story.size, style: grid.style)
+        XCTAssertTrue(cells.allSatisfy { $0.frame.minY >= 0.14 * 1920 - 1e-6 && $0.frame.maxY <= 0.86 * 1920 + 1e-6 })
+        XCTAssertEqual(grid.overlays[0].center.y, 0.93, accuracy: 1e-9, "Footer centres in the footer band")
+        let odd = try applying(try decode(gridDesign.replacingOccurrences(of: #""titleSpace":"none""#, with: #""titleSpace":"sidebar""#)), to: s, aspect: .story)
+        XCTAssertEqual(odd.style.titleSpace, .none)
+    }
+
+    /// Bare text centred on a photo gets a bar (dark for light text, light for dark text); on backdrop it stays bare.
+    func testBareTextOnAPhotoGetsABar() throws {
+        var d = try decode(gridDesign)
+        let bare = { (hex: String, y: Double) in
+            Design.Layer(kind: "text", text: "sun, sea & us", font: "Marker", colorHex: hex, background: "None", place: "", x: 0.5, y: y, size: 0.08,
+                         rotation: 0, animation: "None", shape: "")
+        }
+        d.overlays = [bare("#FFFFFF", 0.5), bare("#7A4A21", 0.5), bare("#7A4A21", 0.05), bare("#FFFFFF", 0.4)]
+        d.overlays[3].background = "Light bar" // a bar Claude chose is kept
+        d.titleSpace = "header"
+        let out = try applying(d, to: try state(3), aspect: .story)
+        XCTAssertEqual(out.overlays.map(\.background), [.dark, .light, .none, .light])
     }
 
     func testFailuresMapToMessagesWithoutTheKey() async throws {

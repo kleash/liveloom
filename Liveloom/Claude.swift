@@ -248,6 +248,7 @@ struct Design: Codable, Equatable {
     var backgroundHex, gradientHex: String
     var spacing, corners: Double
     var explanation: String
+    var titleSpace: String? // a TitleSpace name; absent counts as none
 }
 
 /// A filter's short name ("Mono" for CIPhotoEffectMono), "" for none.
@@ -276,6 +277,7 @@ private let designSchema: [String: Any] = {
         "layoutKind": names(["grid", "free"]), "grid": grid, "family": names([""] + FreeTemplate.Family.allCases.map(\.rawValue)),
         "items": ["type": "array", "items": item], "overlays": ["type": "array", "items": layer],
         "backgroundHex": string, "gradientHex": string, "spacing": number, "corners": number, "explanation": string,
+        "titleSpace": names(TitleSpace.allCases.map(\.rawValue)),
     ])
 }()
 
@@ -283,20 +285,26 @@ private let designSchema: [String: Any] = {
 private extension FreeTemplate.Family {
     var looks: String {
         switch self {
-        case .circles: "round photos in staggered rows, sizes slightly varied. Suits 2 to 7 items."
-        case .hearts: "heart-shaped photos, each tilted a little, alternating left and right. Suits 2 to 6 items."
-        case .arches: "portrait windows with a rounded top, in rows. Suits 2 to 8 items."
-        case .honeycomb: "interlocking hexagons. Suits 3 to 12 items."
-        case .blobs: "soft organic blob shapes, tilted, in staggered rows. Suits 2 to 7 items."
-        case .polaroidScatter: "white polaroid frames with a thick bottom edge and a shadow, tilted and overlapping like prints on a table. Suits 2 to 8 items."
-        case .polaroidStack: "square prints with a thin white border, a tape strip on top and a shadow, alternately tilted and overlapping. Suits 2 to 6 items."
-        case .diagonalBands: "full-bleed bands cut by parallel lines about 10 degrees off horizontal; past 6 items, two columns in a chevron. Suits 2 to 8 items."
-        case .slantedGrid: "full-bleed rows split by zig-zag slanted lines. Suits 4 to 12 items."
-        case .waveSplit: "full-bleed rows divided by gentle wave lines; past 5 items, two columns. Suits 2 to 8 items."
-        case .filmStrip: "black film frames with sprocket holes, in full-height strips (up to 3 strips side by side). Suits 3 to 12 items."
-        case .photoBooth: "white photo-booth strips, up to 3 side by side. Suits 3 to 12 items."
+        case .circles: "round photos in rows (staggered where that keeps them as large), sizes slightly varied."
+        case .hearts: "heart-shaped photos, each tilted a little, alternating left and right."
+        case .arches: "tall to squarish windows with a rounded top, in rows."
+        case .honeycomb: "interlocking hexagons."
+        case .blobs: "soft organic blob shapes, tilted, in staggered rows."
+        case .polaroidScatter: "white polaroid frames with a thick bottom edge and a shadow, tilted and overlapping like prints on a table."
+        case .polaroidStack: "prints with a thin white border, a tape strip on top and a shadow, alternately tilted and overlapping."
+        case .diagonalBands: "full-bleed bands cut by parallel lines about 10 degrees off horizontal; past 6 items, two columns in a chevron."
+        case .slantedGrid: "full-bleed rows split by zig-zag slanted lines."
+        case .waveSplit: "full-bleed rows divided by gentle wave lines; past 5 items, two columns."
+        case .filmStrip: "black film frames with sprocket holes, in tall strips (up to 4 strips side by side)."
+        case .photoBooth: "white photo-booth strips, up to 4 side by side."
         }
     }
+}
+
+/// The item counts at which the family's photos stay large (FreeTemplate.Family.largePhotosUpTo, measured).
+private func photoCounts(_ f: FreeTemplate.Family) -> String {
+    f.largePhotosUpTo >= 12 ? "Photos stay large for 2 to 12 items."
+        : "Best for 2 to \(f.largePhotosUpTo) items; with \(f.largePhotosUpTo + 1) or more its photos get small, so prefer grid or slantedGrid."
 }
 
 private func describe(_ font: Overlay.Font) -> String {
@@ -310,7 +318,7 @@ private func describe(_ font: Overlay.Font) -> String {
 
 private func describe(_ background: Overlay.Background) -> String {
     switch background {
-    case .none: "no box; the text gets a soft shadow"
+    case .none: "no box; light text gets a dark shadow and dark text a light glow. Only for text on plain backdrop or in title space"
     case .dark: "a dark translucent rounded bar behind the text"
     case .light: "a light translucent rounded bar behind the text"
     }
@@ -388,7 +396,13 @@ private let designSystemPrompt: String = {
     to bottom, left to right), except the film strip, the photo booth and diagonal bands with more than 6 items, which \
     go column by column. "backgroundHex" is the backdrop colour and "gradientHex" an optional second colour for a top \
     to bottom gradient ("" for a solid backdrop). The families:
-    \(list(FreeTemplate.Family.allCases) { "\($0.rawValue): \($0.looks) Default backdrop \($0.background.joined(separator: " to "))." })
+    \(list(FreeTemplate.Family.allCases) { "\($0.rawValue): \($0.looks) \(photoCounts($0)) Default backdrop \($0.background.joined(separator: " to "))." })
+
+    Title space. "titleSpace" is "none", "header", "footer" or "both": a band of plain backdrop, 14% of the canvas \
+    height, kept free of photos at the top, the bottom or both; the grid or free template is laid out in the rest. \
+    When you add a title, reserve title space for it ("header" or "footer", or "both" for a title and a subtitle) and \
+    place the title there with "place" "Header" or "Footer", which centre it in the band; keep it to one line, size \
+    at most 0.08 on 1:1 and 4:5 or 0.11 on 9:16. Without a title, use "none" so the photos get the whole canvas.
 
     Items. "items" has one entry per cell, in cell order (a grid band by band, then cell by cell within each band; a \
     free template in the order above). "item" is the item's number. Every item number from 0 to n-1 must appear exactly \
@@ -426,6 +440,8 @@ private let designSystemPrompt: String = {
     \(list(Overlay.Background.allCases) { "\($0.rawValue): \(describe($0))" })
     Shapes:
     \(list(Overlay.Shape.allCases) { "\($0.rawValue): \(describe($0))" })
+    Legibility: text over photos must have a background bar ("Dark bar" or "Light bar") or sit in the reserved title \
+    space; never place text across two photos; keep text off faces.
     Placement: "place" \(places) centres the overlay across the canvas at that height; with "place" "" its centre is \
     "x", "y" in the unit canvas (0 to 1 each, from the top-left corner). "size" is a fraction of the canvas width from \
     0.02 to 0.6: the font size for text and emoji (a title is typically 0.07 to 0.12, an emoji sticker 0.08 to 0.18) \
@@ -439,7 +455,8 @@ private let designSystemPrompt: String = {
 
     Rules: use every item number exactly once (or exactly K when choosing the best K); at most 8 overlays; captions at \
     most 6 words; title and other overlay texts at most 8 words; no hashtags; emoji stickers are welcome; keep text \
-    clear of faces where you can tell; prefer legible contrast.
+    off faces; text over photos needs a bar, otherwise put it in title space; never across two photos; prefer legible \
+    contrast; with many items choose a family whose photos stay large at that count, or a grid.
 
     Follow the user's brief. With a change request you also get the current design (which includes any changes the \
     user made by hand): change what it asks and keep the rest. Overlays the user placed by hand are kept by the app \
@@ -503,7 +520,7 @@ func design(of state: DesignState, explanation: String = "") -> Design {
         overlays: state.overlays.filter { $0.byClaude == true }.map(layer),
         backgroundHex: free?.background.first ?? Overlay.hex(state.style.background),
         gradientHex: free.flatMap { $0.background.count > 1 ? $0.background[1] : nil } ?? "",
-        spacing: state.style.spacing, corners: state.style.cornerRadius, explanation: explanation)
+        spacing: state.style.spacing, corners: state.style.cornerRadius, explanation: explanation, titleSpace: state.style.titleSpace.rawValue)
 }
 
 private func clamp(_ v: Double, _ range: ClosedRange<Double>, _ fallback: Double) -> Double {
@@ -525,12 +542,15 @@ private func limited(_ s: String, words: Int, lines: Int) -> String {
 
 /// `state` after design `d`, made with the app's own types so the preview, exports and drafts need nothing new. Throws,
 /// changing nothing, on a structural problem (item numbers, layout kind, family, grid shape); everything else is made
-/// safe: numbers clamped, unknown names defaulted, long text cut, overlays past 8 dropped, bad colours defaulted. The
+/// safe: numbers clamped, unknown names defaulted, long text cut, overlays past 8 dropped, bad colours defaulted, bare
+/// text centred on a photo given a bar. The
 /// user's own overlays are kept on top of Claude's new ones; Claude's earlier ones are replaced.
 func applying(_ d: Design, to state: DesignState, aspect: CanvasAspect, keep: Int? = nil) throws -> DesignState {
     try checkOrder(d.items.map(\.item), count: state.items.count, keep: keep)
     let n = d.items.count
     var out = state
+    let space = TitleSpace(rawValue: d.titleSpace ?? "") ?? .none
+    out.style.titleSpace = space
     switch d.layoutKind {
     case "grid":
         let bands = d.grid.bands
@@ -548,7 +568,8 @@ func applying(_ d: Design, to state: DesignState, aspect: CanvasAspect, keep: In
     case "free":
         guard let family = FreeTemplate.Family(rawValue: d.family) else { throw CollageError("Claude chose a template the app doesn't have") }
         // The same family keeps its cells, so cells the user moved with Arrange stay where they are.
-        var t = state.free.flatMap { $0.family == family && $0.cells.count == n && $0.aspect == aspect ? $0 : nil } ?? FreeTemplate(family, count: n, aspect: aspect)
+        var t = state.free.flatMap { $0.family == family && $0.cells.count == n && $0.aspect == aspect && $0.space == space ? $0 : nil }
+            ?? FreeTemplate(family, count: n, aspect: aspect, titleSpace: space)
         t.background = [safeHex(d.backgroundHex) ?? family.background[0]] + (safeHex(d.gradientHex).map { [$0] } ?? [])
         out.free = t
         if state.layout?.cellCount != n { out.layout = Layout.templates(count: n).first }
@@ -579,12 +600,20 @@ func applying(_ d: Design, to state: DesignState, aspect: CanvasAspect, keep: In
         let animation = Overlay.Animation(rawValue: l.animation) ?? .none
         return Overlay(kind: kind, text: text, font: Overlay.Font(rawValue: l.font) ?? .rounded, shape: Overlay.Shape(rawValue: l.shape) ?? .heart,
                        color: safeHex(l.colorHex) ?? "#FFFFFF", background: Overlay.Background(rawValue: l.background) ?? .none,
-                       center: Overlay.Place(rawValue: l.place).map { CGPoint(x: 0.5, y: Overlay.centerY($0)) }
+                       center: Overlay.Place(rawValue: l.place).map { CGPoint(x: 0.5, y: Overlay.centerY($0, titleSpace: space)) }
                            ?? CGPoint(x: clamp(l.x, 0...1, 0.5), y: clamp(l.y, 0...1, 0.5)),
                        size: clamp(l.size, 0.02...0.6, 0.08), rotation: l.rotation.isFinite ? remainder(l.rotation, 360) : 0,
                        animation: animation == .typewriter && kind != .text ? .none : animation, byClaude: true)
     }
-    out.overlays = Array(designed.prefix(8)) + state.overlays.filter { $0.byClaude != true }
+    // Bare text centred on a photo gets a bar, so it reads whatever the photo shows.
+    let photos = placedCells(out.free.map { .free($0) } ?? .grid(out.layout?.rects ?? []), in: aspect.size, style: out.style).map(\.photo)
+    let safe = designed.map { o in
+        var o = o
+        let c = CGPoint(x: o.center.x * aspect.size.width, y: o.center.y * aspect.size.height)
+        if o.kind == .text, o.background == .none, photos.contains(where: { $0.contains(c) }) { o.background = o.isLight ? .dark : .light }
+        return o
+    }
+    out.overlays = Array(safe.prefix(8)) + state.overlays.filter { $0.byClaude != true }
     return out
 }
 
