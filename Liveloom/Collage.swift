@@ -53,10 +53,13 @@ struct CollageItem {
     /// `size` after the rotate step.
     func turned(_ size: CGSize) -> CGSize { quarterTurns % 2 == 0 ? size : CGSize(width: size.height, height: size.width) }
 
-    mutating func refreshPreview() {
-        guard isEdited, let cg = thumb.cgImage else { preview = nil; return }
+    mutating func refreshPreview() { preview = lookPreview() }
+
+    /// `thumb` through cellLook when edited, else nil. Waits for the GPU, so keep it off the main thread where it repeats.
+    func lookPreview() -> UIImage? {
+        guard isEdited, let cg = thumb.cgImage else { return nil }
         let image = cellLook(CIImage(cgImage: cg), self)
-        preview = ciContext.createCGImage(image, from: image.extent).map { UIImage(cgImage: $0) }
+        return ciContext.createCGImage(image, from: image.extent).map { UIImage(cgImage: $0) }
     }
 
     init(still url: URL) throws {

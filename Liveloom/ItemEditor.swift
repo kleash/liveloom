@@ -62,6 +62,8 @@ struct ItemEditor: View {
     @State private var ideas: [String] = [] // caption suggestions from Claude
     @State private var suggesting = false
     @State private var ideaError = ""
+    @State private var rendering = false // a look preview is being rendered
+    @State private var hasKey = false // read once on appear: the body runs on every slider tick and this is a Keychain read
 
     var body: some View {
         NavigationStack {
@@ -110,9 +112,18 @@ struct ItemEditor: View {
                 .scrollBounceBehavior(.basedOnSize)
             }
             .padding()
+            .onAppear { hasKey = APIKeyStore.load() != nil }
             .onDisappear { frameTask?.cancel() } // its binding's index may no longer exist
-            .onChange(of: [item.brightness, item.contrast, item.saturation, Double(item.quarterTurns), item.flipped ? 1 : 0]) { item.refreshPreview() }
-            .onChange(of: item.filter) { item.refreshPreview() }
+            // Off the main thread, one at a time, latest wins: a slider drag changes the look ~60 times a second and each
+            // render waits for the GPU; a newer change cancels this task while it waits its turn.
+            .task(id: "\(item.brightness) \(item.contrast) \(item.saturation) \(item.quarterTurns) \(item.flipped) \(item.filter ?? "")") {
+                while rendering { try? await Task.sleep(for: .milliseconds(10)); if Task.isCancelled { return } }
+                rendering = true
+                defer { rendering = false }
+                let look = item
+                let preview = await Task.detached(priority: .userInitiated) { look.lookPreview() }.value
+                if !Task.isCancelled, item.thumb === look.thumb { item.preview = preview } // a trim may have changed the frame meanwhile
+            }
             .navigationTitle(item.video == nil ? "Edit Photo" : "Edit Clip")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -174,9 +185,9 @@ struct ItemEditor: View {
                     .accessibilityIdentifier("captionField")
                 Button { Task { await suggest() } } label: { Label("Suggest", systemImage: "sparkles") }
                     .buttonStyle(.bordered)
-                    .disabled(APIKeyStore.load() == nil || suggesting)
+                    .disabled(!hasKey || suggesting)
                     .accessibilityLabel("Suggest with Claude")
-                    .accessibilityHint(APIKeyStore.load() == nil ? "Save a Claude API key first, with the sparkles button." : "Claude suggests three captions.")
+                    .accessibilityHint(!hasKey ? "Save a Claude API key first, with the sparkles button." : "Claude suggests three captions.")
                     .accessibilityIdentifier("suggestCaptionButton")
                 if suggesting { ProgressView().accessibilityLabel("Waiting for Claude") }
             }

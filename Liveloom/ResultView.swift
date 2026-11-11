@@ -1,4 +1,5 @@
 import AVFoundation
+import os
 import Photos
 import PhotosUI
 import SwiftUI
@@ -72,6 +73,7 @@ struct LoopingPlayer: UIViewRepresentable {
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
         var looper: AVPlayerLooper?
         var gone = false
+        let look = OSAllocatedUnfairLock<CollageItem?>(uncheckedState: nil) // read by the composition each frame, so a slider needn't rebuild the player
     }
 
     func makeUIView(context: Context) -> PlayerUIView {
@@ -82,10 +84,11 @@ struct LoopingPlayer: UIViewRepresentable {
         player.preventsDisplaySleepDuringVideoPlayback = false
         view.playerLayer.player = player
         view.playerLayer.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+        view.look.withLockUnchecked { $0 = look }
         let (url, range, look) = (url, range, look)
         Task { @MainActor in
             let item = AVPlayerItem(url: url)
-            if let look, look.isEdited, let composition = try? await lookComposition(url, look) { item.videoComposition = composition }
+            if let look, look.isEdited, let composition = try? await lookComposition(url, look, current: view.look) { item.videoComposition = composition }
             guard !view.gone else { return }
             view.looper = range.map { AVPlayerLooper(player: player, templateItem: item, timeRange: $0) } ?? AVPlayerLooper(player: player, templateItem: item)
             player.play()
@@ -93,7 +96,7 @@ struct LoopingPlayer: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: PlayerUIView, context: Context) {}
+    func updateUIView(_ view: PlayerUIView, context: Context) { view.look.withLockUnchecked { $0 = look } }
 
     static func dismantleUIView(_ view: PlayerUIView, coordinator: ()) {
         view.gone = true // stop decoding now, not when SwiftUI lets go of the view
@@ -113,17 +116,18 @@ extension CollageItem {
         CMTimeRange(start: CMTime(seconds: trimStart, preferredTimescale: 600), end: CMTime(seconds: trimEnd, preferredTimescale: 600))
     }
 
-    /// Changes whenever what a player of this item shows changes, so a new one is made.
+    /// Changes whenever a player of this item must be made anew: the range, the render size (turns), or whether it
+    /// needs a look composition at all. Other look changes reach the playing composition through LoopingPlayer.look.
     var playbackKey: String {
-        "\(id) \(trimStart) \(trimEnd) \(quarterTurns) \(flipped) \(filter ?? "") \(brightness) \(contrast) \(saturation)"
+        "\(id) \(trimStart) \(trimEnd) \(quarterTurns) \(isEdited)"
     }
 }
 
-/// Applies `item`'s cellLook to every frame of an upright clip (a proxy), at the turned size.
-private func lookComposition(_ url: URL, _ item: CollageItem) async throws -> AVVideoComposition {
+/// Applies the `current` look (else `item`'s) through cellLook to every frame of an upright clip (a proxy), at `item`'s turned size.
+private func lookComposition(_ url: URL, _ item: CollageItem, current: OSAllocatedUnfairLock<CollageItem?>) async throws -> AVVideoComposition {
     let asset = AVURLAsset(url: url)
     let composition = try await AVMutableVideoComposition.videoComposition(with: asset) { request in
-        request.finish(with: cellLook(request.sourceImage, item), context: ciContext)
+        request.finish(with: cellLook(request.sourceImage, current.withLockUnchecked { $0 } ?? item), context: ciContext)
     }
     if let track = try await asset.loadTracks(withMediaType: .video).first {
         composition.renderSize = item.turned(try await track.load(.naturalSize))
