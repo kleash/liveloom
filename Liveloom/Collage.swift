@@ -26,6 +26,7 @@ let photoEffects = ["CIPhotoEffectMono", "CIPhotoEffectNoir", "CIPhotoEffectChro
 
 /// One picked item: a still image or a video file (a Live Photo is its paired video), plus its crop and trim.
 struct CollageItem {
+    let id = UUID() // follows the item through swaps and Auto-arrange, so the preview can animate it
     var still: URL? // image file; decoded through ImageIO only at the size a view or the export needs
     var stillSize: CGSize = .zero // oriented pixel size
     var video: URL?

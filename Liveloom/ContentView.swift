@@ -39,6 +39,7 @@ struct ContentView: View {
     @State private var loading: [(kind: String, item: CollageItem?)] = [] // the picks being loaded, each item set once ready
     @State private var stage = "" // the export stage, from the exporter
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         NavigationStack {
@@ -94,6 +95,10 @@ struct ContentView: View {
                                 .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         }
                         styleControls
+                        if arranging {
+                            Text("Claude is arranging your collage").font(.headline).accessibilityIdentifier("arrangingHeadline")
+                            TipLine(statuses: ["Sending \(items.count) previews to Claude…", "Waiting for Claude's layout…"])
+                        }
                         preview(layout).frame(maxHeight: min(max(560, visibleHeight * 0.62), visibleHeight - 32)).disabled(arranging)
                         autoArrangeControls
                         HStack {
@@ -285,7 +290,7 @@ struct ContentView: View {
             let arrangement = try await requestArrangement(request)
             let arranged = try applying(arrangement, to: snapshot.items, keep: keepCount)
             undo = snapshot
-            setItems(arranged.items, layout: arranged.layout)
+            withAnimation(reduceMotion ? .easeInOut : .spring(duration: 0.6)) { setItems(arranged.items, layout: arranged.layout) }
             claudeNote = arrangement.reason
         } catch {
             claudeNote = error.localizedDescription
@@ -326,9 +331,15 @@ struct ContentView: View {
             let size = geo.size, rects = layout.rects
             ZStack(alignment: .topLeading) {
                 Color(cgColor: style.background)
-                ForEach(items.indices, id: \.self) { i in
+                ForEach(Array(items.enumerated()), id: \.element.id) { i, _ in
                     let cell = cellFrame(rects[i], in: size, gap: style.gap(size.width))
                     let image = CroppedImage(image: items[i].shown, zoom: items[i].zoom, offset: items[i].offset, size: cell.size)
+                        .overlay {
+                            if arranging { // dimmed, with a band sweeping across the collage while Claude works
+                                Color.black.opacity(0.35)
+                                Shimmer(width: cell.width, delay: (cell.minX / size.width + cell.minY / size.height) / 3)
+                            }
+                        }
                         .clipShape(.rect(cornerRadius: style.radius(size.width)))
                     image
                         .offset(x: cell.minX, y: cell.minY)

@@ -63,16 +63,7 @@ struct LoadingView: View {
     /// A grey tile with the pick's symbol and, unless Reduce Motion is on, a light band sweeping across it.
     private func placeholder(_ kind: String, size: CGSize, delay: Double) -> some View {
         Rectangle().fill(.gray.opacity(0.35))
-            .overlay {
-                if !reduceMotion {
-                    TimelineView(.animation) { timeline in
-                        let t = timeline.date.timeIntervalSinceReferenceDate / 1.6 - delay
-                        LinearGradient(colors: [.clear, .white.opacity(0.35), .clear], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: size.width * 0.6)
-                            .offset(x: ((t - t.rounded(.down)) * 2 - 1) * size.width * 1.1)
-                    }
-                }
-            }
+            .overlay { Shimmer(width: size.width, delay: delay) }
             .overlay { Image(systemName: symbol(kind)).font(.title3).foregroundStyle(.white.opacity(0.7)) }
             .frame(width: size.width, height: size.height)
     }
@@ -90,6 +81,25 @@ struct LoadingView: View {
     }
 
     private func symbol(_ kind: String) -> String { kind == "Live Photo" ? "livephoto" : kind == "Video" ? "video" : "photo" }
+}
+
+/// A light band sweeping across, every 1.6 s from `delay`; nothing under Reduce Motion. The caller clips it.
+struct Shimmer: View {
+    let width: CGFloat
+    let delay: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if !reduceMotion {
+            TimelineView(.animation) { timeline in
+                let t = timeline.date.timeIntervalSinceReferenceDate / 1.6 - delay
+                LinearGradient(colors: [.clear, .white.opacity(0.35), .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: width * 0.6)
+                    .offset(x: ((t - t.rounded(.down)) * 2 - 1) * width * 1.1)
+            }
+            .allowsHitTesting(false)
+        }
+    }
 }
 
 /// One line that changes every 3 s with a cross-fade, alternating `statuses` (what's happening now) with tips.
