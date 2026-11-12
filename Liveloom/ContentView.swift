@@ -932,7 +932,7 @@ struct ContentView: View {
                             LoopingPlayer(url: proxy, range: item.trimRange, look: item, fill: true).id(item.playbackKey)
                         }
                     }
-                        .overlay { CaptionOverlay(caption: item.caption, size: cell.size) }
+                        .overlay { CaptionOverlay(caption: clearOfMark(item.caption, area: cell, canvas: size, mark: style.mark), size: cell.size) }
                         .overlay {
                             if arranging { // dimmed, with a band sweeping across the collage while Claude works
                                 Color.black.opacity(0.35)
@@ -983,7 +983,7 @@ struct ContentView: View {
                 }
                 // Captions: tap to edit in the text panel. Their own layer, over the cells, so each is its own accessibility element.
                 ForEach(placed.filter { items.indices.contains($0.item) }, id: \.item) { p in
-                    if let box = captionBox(items[p.item].caption, size: p.photo.size) {
+                    if let box = captionBox(clearOfMark(items[p.item].caption, area: p.photo, canvas: size, mark: style.mark), size: p.photo.size) {
                         let id = items[p.item].id, c = CGPoint(x: p.photo.minX + box.midX - p.frame.midX, y: p.photo.minY + box.midY - p.frame.midY)
                         Color.clear.contentShape(Rectangle())
                             .frame(width: box.width, height: box.height)

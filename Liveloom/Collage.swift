@@ -186,6 +186,19 @@ func draggedCaption(from box: CGRect, by t: CGSize, in size: CGSize) -> CGPoint 
 /// The caption's bar in a cell of `size` (top-left origin): where a tap or drag picks it up in the preview.
 func captionBox(_ caption: Caption, size: CGSize) -> CGRect? { captionLayout(caption, size: size)?.box }
 
+/// `caption` of a cell whose caption sits in `area` (canvas coordinates, top-left origin) on a `canvas`, raised just
+/// clear of the corner mark when `mark` is on and the two would touch; the preview and the exports both draw this.
+func clearOfMark(_ caption: Caption, area: CGRect, canvas: CGSize, mark: Bool) -> Caption {
+    guard mark, area.height > 0, let box = captionBox(caption, size: area.size) else { return caption }
+    let m = liveloomMark(canvas: canvas), s = overlaySize(m, width: canvas.width)
+    let markRect = CGRect(x: m.center.x * canvas.width - s.width / 2, y: m.center.y * canvas.height - s.height / 2, width: s.width, height: s.height)
+    let gap = s.height * 0.4
+    guard box.offsetBy(dx: area.minX, dy: area.minY).intersects(markRect.insetBy(dx: -gap, dy: -gap)) else { return caption }
+    var c = caption
+    c.center = CGPoint(x: caption.point.x, y: (markRect.minY - gap - box.height / 2 - area.minY) / area.height)
+    return c
+}
+
 /// `caption` drawn for a cell of `size` pixels, transparent around it; nil without text. Font, padding and bar all scale
 /// with the cell, so the preview (screen pixels) and the export (output pixels) match. At most 2 lines, then "…".
 func captionImage(_ caption: Caption, size: CGSize) -> CGImage? {
@@ -247,7 +260,8 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
     let canvasRect = CGRect(origin: .zero, size: canvas)
     let ci = { (r: CGRect) in CGRect(x: r.minX, y: canvas.height - r.maxY, width: r.width, height: r.height) } // Core Image is bottom-left
     var cells = [CGRect](repeating: .zero, count: items.count) // each item's picture area
-    for p in placed { cells[p.item] = ci(p.photo) }
+    var photos = cells // the same, top-left origin
+    for p in placed { cells[p.item] = ci(p.photo); photos[p.item] = p.photo }
 
     let spans = items.filter { $0.video != nil }.map { $0.trimEnd - $0.trimStart }
     let duration = spans.isEmpty ? 2.0 : min(length, spans.max()!)
@@ -298,7 +312,7 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
     }
     let frameFile = { (k: Int, i: Int) in framesDir.appendingPathComponent("\(k)-\(i).jpg") }
     let captions: [CIImage?] = items.indices.map { k in // drawn at the cell's size, placed on the cell
-        captionImage(items[k].caption, size: CGSize(width: cells[k].width.rounded(), height: cells[k].height.rounded())).map {
+        captionImage(clearOfMark(items[k].caption, area: photos[k], canvas: canvas, mark: style.mark), size: CGSize(width: cells[k].width.rounded(), height: cells[k].height.rounded())).map {
             CIImage(cgImage: $0).transformed(by: CGAffineTransform(translationX: cells[k].minX, y: cells[k].minY))
         }
     }

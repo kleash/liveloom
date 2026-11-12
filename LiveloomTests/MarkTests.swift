@@ -27,6 +27,25 @@ final class MarkTests: XCTestCase {
         XCTAssertEqual(off, 0, "a mark without asking")
     }
 
+    func testMarkKeepsClearOfTheLastCellsCaption() {
+        let canvas = CanvasAspect.story.size, rects = Layout(bandsAreRows: true, bands: Array(repeating: .init(weight: 1, cells: [1, 1, 1]), count: 4)).rects
+        let last = placedCells(.grid(rects), in: canvas, style: CollageStyle())[11].photo
+        let m = liveloomMark(canvas: canvas), s = overlaySize(m, width: canvas.width)
+        let mark = CGRect(x: m.center.x * canvas.width - s.width / 2, y: m.center.y * canvas.height - s.height / 2, width: s.width, height: s.height)
+        for look in [Overlay.Background.light, .shadow] {
+            let dec = Caption(text: "Dec", position: .bottom, size: .large, look: look)
+            let before = try! XCTUnwrap(captionBox(dec, size: last.size)).offsetBy(dx: last.minX, dy: last.minY)
+            XCTAssertTrue(before.intersects(mark), "the test caption should start under the mark")
+            let moved = clearOfMark(dec, area: last, canvas: canvas, mark: true)
+            let after = try! XCTUnwrap(captionBox(moved, size: last.size)).offsetBy(dx: last.minX, dy: last.minY)
+            XCTAssertFalse(after.intersects(mark), "the caption still touches the mark")
+            XCTAssertEqual(after.midX, before.midX, accuracy: 0.5, "only raised, not moved sideways")
+            XCTAssertEqual(clearOfMark(dec, area: last, canvas: canvas, mark: false), dec, "moved without the mark")
+        }
+        let top = Caption(text: "Dec", position: .top, size: .large)
+        XCTAssertEqual(clearOfMark(top, area: last, canvas: canvas, mark: true), top, "a caption away from the mark moved")
+    }
+
     func testDraftKeepsTheMarkAndOldDraftsHaveNone() async throws {
         let items = [try stillItem(CIImage(color: .red).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64))),
                      try stillItem(CIImage(color: .blue).cropped(to: CGRect(x: 0, y: 0, width: 64, height: 64)))]
