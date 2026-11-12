@@ -76,6 +76,17 @@ final class RecapTests: XCTestCase {
         XCTAssertTrue(dump.free!.cells.contains { abs($0.rotation) > 3 }, "the prints are tilted")
         XCTAssertGreaterThanOrEqual(dump.overlays.filter { $0.kind == .shape }.count, 3, "doodles")
         XCTAssertEqual(Set(dump.overlays.filter { $0.kind == .shape }.map(\.shape)), [.heart, .star, .arrow])
+        // Never over a caption strip (a print's frame below its picture) or the title band, on any canvas.
+        for aspect in CanvasAspect.allCases {
+            let s = recap(.photoDump, items, aspect: aspect).state, size = aspect.size
+            let strips = placedCells(layout(s), in: size, style: s.style).map { CGRect(x: $0.frame.minX, y: $0.photo.maxY, width: $0.frame.width, height: $0.frame.maxY - $0.photo.maxY) }
+            for o in s.overlays where o.kind == .shape {
+                let b = overlaySize(o, width: size.width), c = CGPoint(x: o.center.x * size.width, y: o.center.y * size.height)
+                let box = CGRect(x: c.x - b.width / 2, y: c.y - b.height / 2, width: b.width, height: b.height)
+                XCTAssertFalse(strips.contains { $0.intersects(box) }, "\(aspect): a \(o.shape) doodle on a month label")
+                XCTAssertGreaterThan(box.minY, size.height * Recap.titleSpaceSize, "\(aspect): a doodle on the title")
+            }
+        }
         XCTAssertTrue(recap(.filmReel, items).state.items.allSatisfy { [.mono, .typewriter].contains($0.caption.font) })
         XCTAssertEqual(recap(.reveal, items).state.overlays[0].animation, .roll, "the year rolls in")
         // The tear-off pages survive a new aspect and title space (regenerated as pages, not as the family).

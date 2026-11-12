@@ -77,15 +77,23 @@ enum Recap {
             }
         }
 
-        /// The photo dump's doodles, at fixed places: (shape, colour, centre, size, tilt).
-        var doodles: [Overlay] {
-            guard self == .photoDump else { return [] }
-            let d: [(Overlay.Shape, String, CGPoint, CGFloat, Double)] = [
-                (.heart, "#FF4F79", CGPoint(x: 0.1, y: 0.2), 0.09, -14), (.star, "#FFC23C", CGPoint(x: 0.9, y: 0.19), 0.08, 12),
-                (.arrow, "#4C7DF0", CGPoint(x: 0.16, y: 0.62), 0.1, -28), (.heart, "#FF4F79", CGPoint(x: 0.86, y: 0.55), 0.07, 10),
-                (.star, "#FFC23C", CGPoint(x: 0.5, y: 0.93), 0.07, -8),
+        /// The photo dump's doodles on `template` (the prints on `aspect`): each inside a print's picture, right of its middle,
+        /// where neither the print before it (drawn over its left and top) nor any caption strip or the title reaches.
+        func doodles(on template: FreeTemplate?, aspect: CanvasAspect) -> [Overlay] {
+            guard self == .photoDump, let template else { return [] }
+            let size = aspect.size, photos = placedCells(.free(template), in: size, style: CollageStyle()).sorted { $0.item < $1.item }.map(\.photo)
+            let d: [(Overlay.Shape, String, Int, CGFloat, Double)] = [
+                (.heart, "#FF4F79", 0, 0.08, -14), (.star, "#FFC23C", 2, 0.07, 12), (.arrow, "#4C7DF0", 4, 0.09, -28),
+                (.heart, "#FF4F79", 7, 0.065, 10), (.star, "#FFC23C", 10, 0.065, -8),
             ]
-            return d.map { Overlay(kind: .shape, shape: $0.0, color: $0.1, center: $0.2, size: $0.3, rotation: $0.4) }
+            var used = Set<Int>()
+            return d.compactMap { shape, color, print, width, tilt in
+                let k = print % photos.count
+                guard used.insert(k).inserted else { return nil }
+                let p = photos[k]
+                return Overlay(kind: .shape, shape: shape, color: color, center: CGPoint(x: (p.minX + 0.78 * p.width) / size.width, y: p.midY / size.height),
+                               size: min(width, 0.3 * p.width / size.width), rotation: tilt)
+            }
         }
     }
 
@@ -127,7 +135,7 @@ enum Recap {
         let band = titleSpaceSize * aspect.size.height / aspect.size.width
         let center = CGPoint(x: 0.5, y: Overlay.centerY(.header, titleSpace: .header, size: titleSpaceSize))
         let oldTitle = switching ? state.overlays.first { $0.id == placed[0] }?.text : nil
-        let new = [design.titleOverlay(oldTitle ?? titleText(design, year: year), center: center, size: min(0.13, band * 0.55))] + design.doodles
+        let new = [design.titleOverlay(oldTitle ?? titleText(design, year: year), center: center, size: min(0.13, band * 0.55))] + design.doodles(on: out.free, aspect: aspect)
         out.overlays = new + state.overlays.filter { !placed.contains($0.id) }
         return (out, new.map(\.id))
     }
