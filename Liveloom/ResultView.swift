@@ -4,43 +4,71 @@ import Photos
 import PhotosUI
 import SwiftUI
 
-/// The saved collage, full screen: the Live Photo playing in a loop (or the video, or the image), its status, Share and Done.
+/// The saved collage, full screen, celebrated: it springs in with confetti and a success haptic; Share first, then
+/// Make another and Done. The Live Photo plays in a loop (or the video, or the image).
 struct ResultView: View {
     let kind: String // "Live Photo", "Video" or "Photo"
     let files: [URL] // photo + video, the video, or the photo
     let aspect: CGFloat // canvas width / height
     let status: String
+    var makeAnother: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var livePhoto: PHLivePhoto?
+    @State private var shown = false
 
     var body: some View {
-        NavigationStack {
+        ZStack {
+            LoomBackdrop()
+            if shown && !reduceMotion { LoomConfetti().ignoresSafeArea().allowsHitTesting(false) }
             VStack(spacing: 16) {
+                Text(kind == "Photo" ? "Saved!" : "It moves!")
+                    .loomTitle()
+                    .accessibilityAddTraits(.isHeader)
                 // Sized from the canvas aspect alone, so no media view can push it past the screen.
                 Color.clear
                     .aspectRatio(aspect, contentMode: .fit)
                     .overlay { media }
-                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .shadow(color: .loomMagenta.opacity(0.5), radius: 26, y: 8)
+                    .scaleEffect(shown || reduceMotion ? 1 : 0.6)
+                    .rotationEffect(.degrees(shown || reduceMotion ? 0 : -6))
+                    .opacity(shown || reduceMotion ? 1 : 0)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .accessibilityElement()
                     .accessibilityLabel(kind == "Live Photo" ? "Created Live Photo, playing" : "Created \(kind.lowercased())")
                     .accessibilityIdentifier("resultView")
-                Text(status).font(.callout).multilineTextAlignment(.center).accessibilityIdentifier("resultStatus")
+                Label(status, systemImage: "checkmark.circle.fill")
+                    .font(.callout.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("resultStatus")
+                    .accessibilityLabel(status)
+                ShareLink(items: files) {
+                    Label("Share", systemImage: "square.and.arrow.up").font(.headline).frame(maxWidth: 420).padding(.vertical, 4)
+                }
+                .loomProminent()
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
+                .accessibilityIdentifier("resultShare")
+                HStack(spacing: 12) {
+                    Button { dismiss(); makeAnother() } label: { Label("Make another", systemImage: "plus").frame(maxWidth: .infinity) }
+                        .accessibilityHint("Starts a new collage; this one is in Photos.")
+                        .accessibilityIdentifier("resultAnother")
+                    Button { dismiss() } label: { Text("Done").frame(maxWidth: .infinity) }
+                        .accessibilityIdentifier("resultDone")
+                }
+                .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .loomButton()
+                .buttonBorderShape(.capsule)
+                .frame(maxWidth: 420)
             }
             .padding()
-            .navigationTitle(kind)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    ShareLink(items: files) { Label("Share", systemImage: "square.and.arrow.up") }
-                        .accessibilityIdentifier("resultShare")
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.accessibilityIdentifier("resultDone")
-                }
-            }
         }
+        .sensoryFeedback(.success, trigger: shown)
         .task {
+            withAnimation(reduceMotion ? nil : .spring(duration: 0.7, bounce: 0.35)) { shown = true }
             guard kind == "Live Photo" else { return }
             PHLivePhoto.request(withResourceFileURLs: files, placeholderImage: nil, targetSize: .zero, contentMode: .aspectFit) { live, _ in
                 Task { @MainActor in if let live { livePhoto = live } }
@@ -57,6 +85,43 @@ struct ResultView: View {
         default:
             if let image = UIImage(contentsOfFile: files[0].path) { Image(uiImage: image).resizable().scaledToFit() }
         }
+    }
+}
+
+/// A short burst of confetti on a Canvas: about 3 seconds, then it stops drawing.
+struct LoomConfetti: View {
+    private struct Bit {
+        var x, vx, vy, spin: Double
+        var color: Color
+        var round: Bool
+    }
+
+    @State private var bits: [Bit] = (0..<90).map { _ in
+        Bit(x: .random(in: 0.15...0.85), vx: .random(in: -260...260), vy: .random(in: -950 ... -450), spin: .random(in: -8...8),
+            color: [Color.loomMagenta, .loomOrange, .loomIndigo, .yellow, .pink, .white].randomElement()!, round: .random())
+    }
+    @State private var start = Date()
+    @State private var finished = false
+
+    var body: some View {
+        TimelineView(.animation(paused: finished)) { context in
+            Canvas { gc, size in
+                let t = context.date.timeIntervalSince(start)
+                for b in bits {
+                    var piece = gc
+                    piece.opacity = max(0, 1 - t / 3)
+                    piece.translateBy(x: b.x * size.width + b.vx * t, y: size.height * 0.7 + b.vy * t + 320 * t * t) // thrown up, then falling
+                    piece.rotate(by: .radians(b.spin * t))
+                    piece.fill(b.round ? Path(ellipseIn: CGRect(x: -5, y: -5, width: 10, height: 10)) : Path(CGRect(x: -4, y: -7, width: 8, height: 14)),
+                               with: .color(b.color))
+                }
+            }
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(3.2))
+            finished = true
+        }
+        .accessibilityHidden(true)
     }
 }
 

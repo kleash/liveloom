@@ -22,7 +22,7 @@ struct TabButton: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: 2) {
-                Image(systemName: tab.symbol).font(.title3).frame(height: 24)
+                Image(systemName: tab.symbol).font(.title3).frame(height: 24).symbolEffect(.bounce, value: selected)
                 Text(tab.rawValue).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
             }
             .foregroundStyle(selected ? Color.loomOrange : .primary)
