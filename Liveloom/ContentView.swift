@@ -400,10 +400,12 @@ struct ContentView: View {
 
     private func photosPicker(@ViewBuilder label: () -> some View) -> some View {
         // The shared library only gives picks their asset identifiers; reading assets still needs no permission.
-        PhotosPicker(selection: $selection, maxSelectionCount: 30, selectionBehavior: .ordered,
+        // Over 12 only Claude can use (it keeps the best), so without a key the picker stops at 12.
+        PhotosPicker(selection: $selection, maxSelectionCount: hasKey ? 30 : 12, selectionBehavior: .ordered,
                      matching: .any(of: [.images, .videos, .livePhotos]), photoLibrary: .shared(), label: label)
             .accessibilityLabel(items.isEmpty ? "Choose Photos" : "Add or Change Photos")
-            .accessibilityHint("Pick 2 to 12 items, or up to 30 for Claude to choose from; the pick order is the cell order.")
+            .accessibilityHint(hasKey ? "Pick 2 to 12 items, or up to 30 for Claude to choose from; the pick order is the cell order."
+                : "Pick 2 to 12 items; the pick order is the cell order.")
             .accessibilityIdentifier("pickButton")
             .disabled(arranging || progress != nil)
     }
