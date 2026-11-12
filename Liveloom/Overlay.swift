@@ -474,7 +474,7 @@ struct TextPanel: View {
     @FocusState private var typing: Bool
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             HStack {
                 Button("Delete", systemImage: "trash", role: .destructive, action: delete)
                     .labelStyle(.iconOnly)
@@ -541,14 +541,17 @@ struct TextPanel: View {
             }
             switch target {
             case .overlay(let o):
-                HStack {
+                let places = HStack {
                     ForEach(Overlay.Place.allCases, id: \.self) { p in
                         Button(p.rawValue) { o.wrappedValue.center = CGPoint(x: 0.5, y: centerY(p)) }.accessibilityIdentifier("textPanel\(p.rawValue)")
                     }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                AnimationRow(overlay: o, play: play).frame(maxWidth: .infinity, alignment: .leading)
+                ViewThatFits(in: .horizontal) { // one row where it fits, so the collage above keeps its room
+                    HStack { places; Spacer(minLength: 0); AnimationRow(overlay: o, play: play).fixedSize() }
+                    VStack(spacing: 8) { places; AnimationRow(overlay: o, play: play).frame(maxWidth: .infinity, alignment: .leading) }
+                }
             case .caption(let c):
                 // A preset replaces a position dragged in Adjust mode.
                 Picker("Position", selection: Binding(get: { c.wrappedValue.position }, set: { c.wrappedValue.position = $0; c.wrappedValue.center = nil })) {
@@ -581,7 +584,7 @@ struct TextPanel: View {
 
     /// "Aa" in the current font, colour and style, drawn by the overlay renderer.
     @ViewBuilder private var stylePreview: some View {
-        let aa = Overlay(kind: .text, text: "Aa", font: font.wrappedValue ?? .classic, color: color.wrappedValue, background: style.wrappedValue, size: 0.3)
+        let aa = Overlay(kind: .text, text: "Aa", font: font.wrappedValue ?? .classic, color: color.wrappedValue, background: style.wrappedValue, size: 0.4)
         if let image = overlayImage([aa], size: CGSize(width: 88, height: 88)) {
             Image(decorative: image, scale: 2).frame(width: 44, height: 44).background(.black.opacity(0.25), in: .rect(cornerRadius: 8))
         }

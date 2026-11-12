@@ -43,13 +43,13 @@ final class DesignTests: XCTestCase {
     }
 
     private func layer(_ kind: String, _ text: String, place: String = "", shape: String = "", animation: String = "Pop") -> String {
-        ##"{"kind":"\##(kind)","text":"\##(text)","font":"Serif","colorHex":"#FFD60A","background":"None","place":"\##(place)","x":0.3,"y":0.4,"size":0.1,"rotation":-6,"animation":"\##(animation)","shape":"\##(shape)"}"##
+        ##"{"kind":"\##(kind)","text":"\##(text)","font":"Serif","colorHex":"#FFD60A","background":"Shadow","place":"\##(place)","x":0.3,"y":0.4,"size":0.1,"rotation":-6,"animation":"\##(animation)","shape":"\##(shape)"}"##
     }
 
     /// Three items as a grid (rows: one wide band over two cells), item order 2, 0, 1, with a title, an emoji and a star.
     private var gridDesign: String {
         #"{"layoutKind":"grid","grid":{"axis":"rows","bands":[{"weight":2,"cells":[{"weight":1}]},{"weight":1,"cells":[{"weight":1},{"weight":3}]}]},"family":"","items":["#
-            + #"{"item":2,"zoom":1.5,"offsetX":-0.5,"offsetY":0.25,"filter":"Noir","brightness":0.1,"contrast":1.2,"saturation":0.8,"quarterTurns":1,"flipped":true,"captionText":"Golden hour","captionPosition":"Top","captionSize":"L","captionLook":"Dark bar","captionFont":"Marker","captionColorHex":"ffd60a","captionX":0.3,"captionY":0.2},"#
+            + #"{"item":2,"zoom":1.5,"offsetX":-0.5,"offsetY":0.25,"filter":"Noir","brightness":0.1,"contrast":1.2,"saturation":0.8,"quarterTurns":1,"flipped":true,"captionText":"Golden hour","captionPosition":"Top","captionSize":"L","captionLook":"Dark box","captionFont":"Marker","captionColorHex":"ffd60a","captionX":0.3,"captionY":0.2},"#
             + item(0) + "," + item(1, filter: "Instant") + "],"
             + #""overlays":["# + layer("text", "Summer days", place: "Footer", animation: "Typewriter") + "," + layer("emoji", "🌞") + "," + layer("shape", "", shape: "star") + "],"
             + ##""backgroundHex":"#fdf0e0","gradientHex":"","spacing":6,"corners":12,"explanation":"The beach leads.","titleSpace":"none","titleSpaceSize":0.09}"##
@@ -374,7 +374,7 @@ final class DesignTests: XCTestCase {
     func testTitleSpaceIsDescribedAndApplied() throws {
         let body = try body(try designRequest(try state(8), aspect: .story, brief: "", apiKey: key))
         let system = try XCTUnwrap(body["system"] as? String)
-        for phrase in ["\"titleSpace\"", "reserve title space", "text over photos must have a background bar", "never place text across two photos",
+        for phrase in ["\"titleSpace\"", "reserve title space", "text over photos must have a box", "never place text across two photos",
                        "keep text off faces"] {
             XCTAssertTrue(system.contains(phrase), phrase)
         }

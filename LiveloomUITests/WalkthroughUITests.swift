@@ -478,8 +478,9 @@ final class WalkthroughUITests: XCTestCase {
         el("textPanelFooter").tap()
         XCTAssertFalse(el("overlayPlay").isEnabled, "Play needs an animation")
         el("overlayAnimation").tap()
-        XCTAssertTrue(app.buttons["Typewriter"].waitForExistence(timeout: 5), "animation choices missing")
-        app.buttons["Typewriter"].tap()
+        let typewriter = app.buttons.matching(NSPredicate(format: "label == 'Typewriter' AND identifier != 'textPanelFont-Typewriter'")).firstMatch // not the font chip
+        XCTAssertTrue(typewriter.waitForExistence(timeout: 5), "animation choices missing")
+        typewriter.tap()
         XCTAssertTrue(el("overlayPlay").isEnabled, "Play stays disabled with an animation")
         el("overlayPlay").tap()
         shot("overlay-text-editor")

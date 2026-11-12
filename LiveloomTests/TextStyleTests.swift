@@ -172,17 +172,24 @@ final class TextStyleTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         let decoded = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
         let export = pixels(try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, decoded) }))
-        let preview = pixels(try XCTUnwrap(overlayImage([o], size: canvas))) // premultiplied, so over black it is the colour itself
-        XCTAssertEqual(export.width, preview.width)
-        var diff = 0.0, lit = 0
-        for i in stride(from: 0, to: preview.data.count, by: 4) {
-            for c in 0..<3 { diff += abs(Double(export.data[i + c]) - Double(preview.data[i + c])) }
-            if preview.data[i + 3] > 20 { lit += 1 }
+        // Premultiplied, so over transparent black each pixel is the colour the export shows over the black photo.
+        func difference(_ drawn: Overlay) throws -> (mean: Double, lit: Int) {
+            let preview = pixels(try XCTUnwrap(overlayImage([drawn], size: canvas)))
+            XCTAssertEqual(export.data.count, preview.data.count)
+            var diff = 0.0, lit = 0
+            for i in stride(from: 0, to: preview.data.count, by: 4) {
+                for c in 0..<3 { diff += abs(Double(export.data[i + c]) - Double(preview.data[i + c])) }
+                if preview.data[i + 3] > 20 { lit += 1 }
+            }
+            return (diff / Double(preview.data.count / 4 * 3), lit)
         }
-        let mean = diff / Double(preview.data.count / 4 * 3)
-        print("LL parity: mean channel difference \(mean), \(lit) lit px")
-        XCTAssertGreaterThan(lit, 5000)
-        XCTAssertLessThan(mean, 1.5, "the export doesn't match the preview drawing")
+        var plain = o
+        plain.background = .plain
+        let same = try difference(o), other = try difference(plain)
+        print("LL parity: mean channel difference \(same.mean) to the preview drawing, \(other.mean) to the same text unstyled; \(same.lit) lit px")
+        XCTAssertGreaterThan(same.lit, 5000)
+        XCTAssertLessThan(same.mean, 3, "the export doesn't match the preview drawing") // JPEG and its chroma subsampling
+        XCTAssertLessThan(same.mean * 2, other.mean, "the export matches the unstyled text as well as the styled one")
     }
 
     /// Add Text makes a blank text; closing the panel with nothing typed removes it.
