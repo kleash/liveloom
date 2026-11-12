@@ -505,6 +505,77 @@ final class ExportTests: XCTestCase {
         XCTAssertEqual(asset.pixelHeight, 2160)
     }
 
+    // MARK: One by one
+
+    func testStartDelaysAreAWaveDoneByTheCoverFrame() {
+        XCTAssertEqual((0..<3).map { startDelay($0, count: 3, keyIndex: 45) }, [0, 6, 12], "0.2 s apart")
+        let twelve = (0..<12).map { startDelay($0, count: 12, keyIndex: 45) }
+        XCTAssertEqual(twelve.first, 0)
+        XCTAssertEqual(twelve, twelve.sorted())
+        XCTAssertLessThanOrEqual(twelve.last!, 36, "the wave takes at most 1.2 s, even for 12")
+        XCTAssertGreaterThan(twelve.last!, 30, "the wave spreads over about 1.2 s")
+        XCTAssertLessThanOrEqual(startDelay(5, count: 6, keyIndex: 15), 15, "a short collage's wave is done by its cover frame")
+        XCTAssertEqual(startDelay(0, count: 1, keyIndex: 45), 0)
+    }
+
+    /// One by one: before its delay a cell shows its clip's first frame, after it the clip as Together plays it, `delay`
+    /// frames later; the cover (key photo and the photo export) shows every cell alive.
+    func testOneByOneHoldsEachCellsFirstFrameUntilItsTurn() async throws {
+        // A 2 s clip whose colour changes every 0.1 s (3 frames), in three cells side by side.
+        let colors: [(CIColor, Double)] = (0..<20).map { (j: Int) -> (CIColor, Double) in
+            let r = CGFloat(j % 3) / 2, g = CGFloat(j / 3 % 3) / 2, b = CGFloat(j / 9 % 3) / 2
+            return (CIColor(red: r, green: g, blue: b), 0.1)
+        }
+        let clip = try await makeVideo(colors)
+        let items = try await [clip, clip, clip].asyncMap { try await CollageItem(video: $0) }
+        let rects = Layout(bandsAreRows: true, bands: [.init(weight: 1, cells: [1, 1, 1])]).rects, canvas = CanvasAspect.square.size
+        var wave = CollageStyle()
+        wave.start = .oneByOne
+        let together = try await exportLivePhoto(items: items, rects: rects, canvas: canvas)
+        let oneByOne = try await exportLivePhoto(items: items, rects: rects, canvas: canvas, style: wave)
+        let photo = try await exportPhoto(items: items, rects: rects, canvas: canvas, style: wave)
+        defer { for url in [together.photo, together.video, oneByOne.photo, oneByOne.video, photo, clip] { try? FileManager.default.removeItem(at: url) } }
+        let frames = 60, key = frames / 2
+        let delays = (0..<3).map { startDelay($0, count: 3, keyIndex: key) }
+        XCTAssertEqual(delays, [0, 6, 12])
+        let cells = rects.map { cellFrame($0, in: canvas, gap: cellGap) }
+        func colour(_ video: URL, _ frame: Int, _ k: Int) async throws -> [Double] { mean(samples(try await pixels(video, at: Double(frame) / 30), cells[k])) }
+        for i in [0, 4, 7, 11, 13, 25, 50] {
+            for k in 0..<3 {
+                let expected = try await colour(together.video, i < delays[k] ? 0 : i - delays[k], k)
+                let got = try await colour(oneByOne.video, i, k)
+                XCTAssertLessThan(distance(got, expected), 0.08, "frame \(i) cell \(k): \(got), expected \(expected)")
+            }
+        }
+        let first = try await colour(together.video, 0, 2)
+        let late = try await colour(oneByOne.video, 11, 2)
+        XCTAssertLessThan(distance(late, first), 0.08, "the last cell starts late")
+        // The cover: every cell alive, in the key photo and the photo export alike.
+        let cover = bitmap(try XCTUnwrap(CGImageSourceCreateWithURL(oneByOne.photo as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }))
+        let still = bitmap(try XCTUnwrap(CGImageSourceCreateWithURL(photo as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }))
+        for k in 0..<3 {
+            let alive = try await colour(together.video, key - delays[k], k), c = mean(samples(cover, cells[k]))
+            XCTAssertLessThan(distance(c, alive), 0.08, "cover cell \(k) isn't at its own frame \(key - delays[k])")
+            let start = try await colour(together.video, 0, k)
+            XCTAssertGreaterThan(distance(c, start), 0.3, "cover cell \(k) still shows its first frame")
+            XCTAssertLessThan(distance(mean(samples(still, cells[k])), c), 0.06, "the photo export differs from the cover")
+        }
+    }
+
+    func testDraftKeepsTheStartAndOldDraftsStartTogether() async throws {
+        let items = [try stillItem(quadrants()), try stillItem(quadrants())]
+        defer { removeFiles(items) }
+        var style = CollageStyle()
+        style.start = .oneByOne
+        let id = try saveDraft(items: items, layout: Layout.templates(count: 2)[0], aspect: .square, style: style, quality: .hd, length: 3)
+        defer { deleteDraft(id) }
+        let draft = try XCTUnwrap(loadDrafts().first { $0.id == id })
+        XCTAssertEqual(draft.style.start, .oneByOne)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: try JSONEncoder().encode(draft)) as? [String: Any])
+        json["start"] = nil // a draft saved before One by one
+        XCTAssertEqual(try JSONDecoder().decode(Draft.self, from: try JSONSerialization.data(withJSONObject: json)).style.start, .together)
+    }
+
     // MARK: Quality and length
 
     func test4KExportIsHEVCLivePhoto() async throws {

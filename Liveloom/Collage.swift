@@ -21,6 +21,9 @@ struct CollageStyle {
     var titleSpace = TitleSpace.none // a free template carries its own (it is generated inside it)
     var titleSpaceSize = TitleSpace.defaultSize // each band's height, a fraction of the canvas height
     var mark = false // the optional "liveloom" wordmark in the bottom-right corner; off unless the user turns it on
+    var start = Start.together // the exports only: the preview always plays every cell together
+    /// Together: every clip plays from the first frame. One by one: each holds its first frame until its turn (startDelay).
+    enum Start: String, CaseIterable, Codable { case together = "Together", oneByOne = "One by one" }
     func gap(_ canvasWidth: CGFloat) -> CGFloat { spacing * canvasWidth / 390 }
     func radius(_ canvasWidth: CGFloat) -> CGFloat { cornerRadius * canvasWidth / 390 }
 }
@@ -267,6 +270,9 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
     let duration = spans.isEmpty ? 2.0 : min(length, spans.max()!)
     let frameCount = max(1, Int((duration * 30).rounded()))
     let keyIndex = frameCount / 2
+    let delays = items.indices.map { style.start == .oneByOne ? startDelay($0, count: items.count, keyIndex: keyIndex) : 0 }
+    /// The frame of item `k`'s clip (of `count` on disk) at output frame `i`: its first until its turn, then looping.
+    func clipFrame(_ k: Int, _ i: Int, _ count: Int) -> Int { i < delays[k] ? 0 : (i - delays[k]) % count }
 
     // Every cell is rendered through cellLook up front: stills once, clips one at a time into cell-sized JPEG files on
     // disk, so only one decoder (and its 4K buffers) is ever alive and memory doesn't grow with the collage length.
@@ -303,7 +309,7 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
             clip += 1
             let stage = "Preparing clip \(clip) of \(clipCount)"
             progress(doneSoFar, stage)
-            let from = keyOnly ? keyIndex % count : 0, work = Double(keyOnly ? 1 : count)
+            let from = keyOnly ? clipFrame(k, keyIndex, count) : 0, work = Double(keyOnly ? 1 : count)
             try await cellFrames(url, item: item, index: k, cell: cells[k], frames: from..<(keyOnly ? from + 1 : count), to: framesDir) { f in
                 progress(clipShare * (done + f * work) / decodeWork, stage)
             }
@@ -347,7 +353,7 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
         for look in looks {
             let k = look.k, clip = cells[k]
             // A clip frame was encoded from clip.integral's origin (see cellFrames).
-            guard var content = stills[k] ?? clipFrames[k].flatMap({ CIImage(contentsOf: frameFile(k, i % $0)) })?
+            guard var content = stills[k] ?? clipFrames[k].flatMap({ CIImage(contentsOf: frameFile(k, clipFrame(k, i, $0))) })?
                 .transformed(by: CGAffineTransform(translationX: clip.integral.minX, y: clip.integral.minY)).cropped(to: clip)
             else { throw CollageError("Item \(k + 1) has no picture.") }
             // shortcut: captions are clipped by the cell's shape, so a bottom caption in a heart loses its ends; inset them per shape if that's seen.
@@ -461,6 +467,13 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
         throw error
     }
     return (photoURL, videoURL)
+}
+
+/// One by one: item `k` of `n` starts this many frames in, in pick order about 0.2 s apart, closer for many items so the
+/// wave is done within 1.2 s, and always by the cover frame `keyIndex` (so the cover shows every cell alive).
+func startDelay(_ k: Int, count n: Int, keyIndex: Int) -> Int {
+    guard n > 1 else { return 0 }
+    return Int(Double(k) * min(6, Double(min(36, keyIndex)) / Double(n - 1)))
 }
 
 /// Writes JPEGs `<k>-<i>.jpg` into `dir` for each `i` in `frames`, one per output frame (30 fps from the trim start) of clip `url`: the finished

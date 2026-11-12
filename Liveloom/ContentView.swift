@@ -656,6 +656,13 @@ struct ContentView: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("lengthPicker")
+            PanelLabel("Start")
+            Picker("Start", selection: $style.start) {
+                ForEach(CollageStyle.Start.allCases, id: \.self) { Text($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityHint("One by one: in the saved collage the photos come alive one after another. The preview plays them together.")
+            .accessibilityIdentifier("startPicker")
             if length > 3 {
                 Text("Longer than 3 s may not play in full as a Live Photo in other apps. Save as Video keeps the full length.")
                     .font(.caption).foregroundStyle(.secondary)
