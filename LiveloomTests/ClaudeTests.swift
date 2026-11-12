@@ -247,6 +247,20 @@ final class ClaudeTests: XCTestCase {
         }
     }
 
+    func testFakeKeyNeverSends() async throws {
+        let request = try captionRequest(item: try items(1)[0], instruction: "", apiKey: APIKeyStore.fakeKey)
+        StubProtocol.lastRequest = nil
+        StubProtocol.status = 200
+        StubProtocol.body = reply(#"{"captions":["Sunny"]}"#)
+        do {
+            _ = try await requestCaptions(request, session: session)
+            XCTFail("the UI tests' fake key must not get an answer")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Test key: nothing was sent to Claude.")
+        }
+        XCTAssertNil(StubProtocol.lastRequest, "a request with the fake key reached the network layer")
+    }
+
     func testKeychainRoundTrip() throws {
         let previous = APIKeyStore.load()
         defer { if let previous { try? APIKeyStore.save(previous) } else { APIKeyStore.delete() } }

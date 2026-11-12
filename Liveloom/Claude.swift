@@ -14,7 +14,15 @@ enum APIKeyStore {
         guard SecItemAdd(add as CFDictionary, nil) == errSecSuccess else { throw CollageError("Couldn't save the key in the Keychain.") }
     }
 
+    #if DEBUG
+    /// UI tests launch with -FakeClaudeKey to see the Claude extras without a key; `answer` never sends a request with it.
+    static let fakeKey = "fake-key-for-ui-tests"
+    #endif
+
     static func load() -> String? {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-FakeClaudeKey") { return fakeKey }
+        #endif
         var q = query
         q[kSecReturnData] = true
         var out: CFTypeRef?
@@ -128,6 +136,9 @@ func requestArrangement(_ request: URLRequest, session: URLSession = .shared) as
 
 /// Sends a Messages request and decodes the JSON text of Claude's answer; errors are user-facing and never contain the key.
 private func answer<T: Decodable>(_ request: URLRequest, session: URLSession) async throws -> T {
+    #if DEBUG
+    if request.value(forHTTPHeaderField: "x-api-key") == APIKeyStore.fakeKey { throw CollageError("Test key: nothing was sent to Claude.") }
+    #endif
     let (data, response) = try await session.data(for: request)
     let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
