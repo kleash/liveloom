@@ -75,11 +75,12 @@ extension WalkthroughUITests {
 
         // Intro
         let next = el("onboardingNext")
-        XCTAssertTrue(next.waitForExistence(timeout: 10), "no intro on first run")
-        sleep(1); shot("intro-1")
-        next.tap(); sleep(1); shot("intro-2")
-        next.tap(); sleep(1); shot("intro-3")
-        next.tap()
+        if next.waitForExistence(timeout: 10) { // a fresh install; in a full suite run the intro may be seen already
+            sleep(1); shot("intro-1")
+            next.tap(); sleep(1); shot("intro-2")
+            next.tap(); sleep(1); shot("intro-3")
+            next.tap()
+        }
         XCTAssertTrue(el("pickButton").waitForExistence(timeout: 10))
         sleep(1); shot("hero")
 
