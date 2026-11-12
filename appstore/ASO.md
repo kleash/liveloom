@@ -206,3 +206,8 @@ Counted as Unicode characters without the trailing newline (Python `len`), 2026-
   screenshot captions in `screenshots.md`.
 - Name availability: App Store Connect rejects a name already taken; "Liveloom" alone is the fallback, with
   "Live Photo Collage" moved into the subtitle.
+
+
+## Decision 2026-11-12: en-GB uses the en-US keyword list
+
+Apple's storefront table makes English (U.K.) the default listing in the UK and India, so it replaces en-US there rather than adding to it. To keep the core terms in those storefronts, en-GB/keywords.txt now repeats the en-US list. The extra-terms list it had (filmstrip, caption, text, emoji, filter, trim, crop, heart, shapes, split, booth, instant, memories, holiday, 4k) is kept here as the first candidate for a later keyword test.

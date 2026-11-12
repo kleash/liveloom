@@ -1,1 +1,1 @@
-filmstrip,caption,text,emoji,filter,trim,crop,heart,shapes,split,booth,instant,memories,holiday,4k
+maker,layout,motion,animated,montage,combine,merge,scrapbook,template,frame,editor,loop,sticker,clip
