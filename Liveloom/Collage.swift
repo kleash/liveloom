@@ -534,7 +534,7 @@ func startDelay(_ k: Int, count n: Int, keyIndex: Int) -> Int {
 /// Writes JPEGs `<k>-<i>.jpg` into `dir` for each `i` in `frames`, one per output frame (30 fps from the trim start) of clip `url`: the finished
 /// cell (cellLook into `cell`, Core Image canvas coordinates) covering `cell.integral` moved to the origin. Decoded at no more
 /// than the size the cell shows it, in 8-bit SDR BT.709 so HDR (HLG / Dolby Vision) clips are tone-mapped rather than washed out.
-private func cellFrames(_ url: URL, item: CollageItem, index k: Int, cell: CGRect, frames: Range<Int>, to dir: URL,
+func cellFrames(_ url: URL, item: CollageItem, index k: Int, cell: CGRect, frames: Range<Int>, to dir: URL,
                         progress: (Double) -> Void) async throws {
     let asset = AVURLAsset(url: url)
     let reader: AVAssetReader, output: AVAssetReaderTrackOutput, transform: CGAffineTransform

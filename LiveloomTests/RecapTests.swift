@@ -193,6 +193,39 @@ final class RecapTests: XCTestCase {
         }
     }
 
+    /// The Recap Reel: 9:16 1080×1920, 13.4 s for 12 months, each month's picture full screen in order. Leaves 6 frames
+    /// across it in /tmp/liveloom-shots/recap.
+    func testRecapReel() async throws {
+        let colors = (0..<12).map { UIColor(hue: CGFloat($0) / 12, saturation: 0.8, brightness: 0.9, alpha: 1) }
+        let items = try colors.map { try stillItem(CIImage(color: CIColor(color: $0)).cropped(to: CGRect(x: 0, y: 0, width: 90, height: 160))) }
+        defer { removeFiles(items) }
+        let s = recap(.tearOff, items).state
+        let url = try await exportRecapReel(items: s.items, design: .tearOff, year: 2026, layout: layout(s), style: s.style, overlays: s.overlays, quality: .hd)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let asset = AVURLAsset(url: url)
+        let duration = try await asset.load(.duration).seconds
+        XCTAssertEqual(duration, Double(Reel.frameCount(months: 12)) / 30, accuracy: 0.1)
+        XCTAssertEqual(duration, 13.4, accuracy: 0.1)
+        let tracks = try await asset.loadTracks(withMediaType: .video)
+        let size = try await XCTUnwrap(tracks.first).load(.naturalSize)
+        XCTAssertEqual(size, CGSize(width: 1080, height: 1920))
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        for k in 0..<12 {
+            let image = try await generator.image(at: CMTime(value: CMTimeValue(Reel.monthStart(k) + 8), timescale: 30)).image
+            let ctx = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.draw(try XCTUnwrap(image.cropping(to: CGRect(x: 520, y: 940, width: 40, height: 40))), in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let px = ctx.data!.assumingMemoryBound(to: UInt8.self)
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
+            colors[k].getRed(&r, green: &g, blue: &b, alpha: nil)
+            let got = [Double(px[0]), Double(px[1]), Double(px[2])].map { $0 / 255 }
+            XCTAssertTrue(zip(got, [r, g, b].map(Double.init)).allSatisfy { abs($0 - $1) < 0.1 }, "month \(k + 1) shows \(got), not its picture")
+        }
+        try await frameStrip(url, times: [0.3, 0.68, 2.0, 6.0, 11.0, 12.9], name: "reel-0.3-0.68-2-6-11-12.9s.jpg")
+    }
+
     func testHighlightCoverIsASquarePlainStill() async throws {
         for design in Recap.Design.allCases {
             let url = try Recap.cover(design, year: 2026)

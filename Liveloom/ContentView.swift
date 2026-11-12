@@ -128,7 +128,7 @@ struct ContentView: View {
                 }
             }
             .fullScreenCover(isPresented: Binding(get: { savedAs != nil }, set: { if !$0 { savedAs = nil } }), onDismiss: { removeExported(); askForReviewSoon() }) {
-                ResultView(kind: savedAs ?? "", files: exported, aspect: aspect.size.width / aspect.size.height, status: status, makeAnother: startOver)
+                ResultView(kind: savedAs ?? "", files: exported, aspect: status.hasPrefix("Recap Reel") ? 9 / 16 : aspect.size.width / aspect.size.height, status: status, makeAnother: startOver)
             }
             .sheet(isPresented: Binding(get: { editingOverlay != nil }, set: { if !$0 { editingOverlay = nil } })) {
                 if let k = overlays.firstIndex(where: { $0.id == editingOverlay }) {
@@ -720,6 +720,9 @@ struct ContentView: View {
                 Button("New collage", systemImage: "plus.square.on.square", action: requestNewCollage)
                     .accessibilityIdentifier("newCollageButton")
                 if let recap {
+                    Button("Save Recap Reel", systemImage: "film.stack") { exportTask = Task { await export(as: "Recap Reel") } }
+                        .accessibilityHint("Saves a silent 9:16 video: the year, each month full screen with page tears between, then the collage.")
+                        .accessibilityIdentifier("recapReelButton")
                     Button("Save highlight cover", systemImage: "circle.circle") { Task { await saveHighlightCover(recap) } }
                         .accessibilityHint("Saves a square image of the year in this design's style, for a story highlight.")
                         .accessibilityIdentifier("highlightCoverButton")
@@ -1283,7 +1286,14 @@ struct ContentView: View {
         let report = { (p: Double, s: String) in Task { @MainActor in if progress != nil { progress = p; stage = s } } }
         let canvas = quality.canvas(aspect)
         do {
-            if kind == "Photo" {
+            if kind == "Recap Reel", let recap {
+                let reel = try await exportRecapReel(items: items, design: recap, year: Recap.year(), layout: collage, style: style, overlays: overlays,
+                                                     quality: quality) { report($0, $1) }
+                exported = [reel]
+                stage = "Saving to Photos"
+                _ = try await saveVideo(reel)
+                status = "Recap Reel saved to Photos"
+            } else if kind == "Photo" {
                 let photo = try await exportPhoto(items: items, layout: collage, canvas: canvas, style: style, length: length, overlays: overlays) { report($0, $1) }
                 exported = [photo] // Photos copies it; the result screen still reads it
                 stage = "Saving to Photos"
@@ -1305,7 +1315,7 @@ struct ContentView: View {
             }
             saveCount += 1
             cleanPrint = fingerprint
-            savedAs = kind // the result screen celebrates, with its own success haptic
+            savedAs = kind == "Recap Reel" ? "Video" : kind // the result screen celebrates, with its own success haptic
         } catch {
             haptic.play(.error)
             status = Task.isCancelled ? "Error: export stopped because Liveloom left the screen. Keep the app open until it finishes."

@@ -138,6 +138,7 @@ extension WalkthroughUITests {
         el("moreExportsButton").tap()
         let cover = el("highlightCoverButton")
         XCTAssertTrue(cover.waitForExistence(timeout: 5), "Save highlight cover is missing from the More menu")
+        XCTAssertTrue(el("recapReelButton").exists, "Save Recap Reel is missing from the More menu")
         cover.tap()
         XCTAssertTrue(labeled("label BEGINSWITH %@", "Highlight cover saved").waitForExistence(timeout: 20), "the highlight cover wasn't saved")
         shot("app-cover-saved")
