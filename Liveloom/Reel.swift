@@ -21,8 +21,9 @@ func exportRecapReel(items: [CollageItem], design: Recap.Design, year: Int, layo
                      quality: ExportQuality, progress: @escaping (Double, String) -> Void = { _, _ in }) async throws -> URL {
     let canvas = quality.canvas(.story), rect = CGRect(origin: .zero, size: canvas), n = min(items.count, 12)
     let fm = FileManager.default, id = UUID().uuidString
-    // shortcut: the reel's frames folder isn't swept at launch if the app dies mid-reel (the collage exporter's are); add it to the sweep if that's seen.
     let dir = fm.temporaryDirectory.appendingPathComponent("\(id)-reel")
+    runningExports.withLock { _ = $0.insert(dir.lastPathComponent) } // owned, so the collage export below doesn't sweep it
+    defer { runningExports.withLock { _ = $0.remove(dir.lastPathComponent) } }
     try fm.createDirectory(at: dir, withIntermediateDirectories: true)
     defer { try? fm.removeItem(at: dir) }
 

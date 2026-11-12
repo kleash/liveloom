@@ -241,15 +241,15 @@ func exportPhoto(items: [CollageItem], layout: CollageLayout, canvas: CGSize, st
     try await renderCollage(items: items, layout: layout, canvas: canvas, style: style, length: length, overlays: overlays, keyOnly: true, progress: progress).photo
 }
 
-/// The intermediates folders of the exports running in this process.
-private let runningExports = OSAllocatedUnfairLock(initialState: Set<String>())
+/// The intermediates folders of the exports (and Recap Reels) running in this process.
+let runningExports = OSAllocatedUnfairLock(initialState: Set<String>())
 
-/// Deletes `<id>-frames` folders in the temporary directory that no running export owns: left by an export that was
-/// killed (app quit or crashed) before its own cleanup ran. Called at launch and at the start of every export.
+/// Deletes `<id>-frames` and `<id>-reel` folders in the temporary directory that no running export owns: left by an export
+/// or a Recap Reel that was killed (app quit or crashed) before its own cleanup ran. Called at launch and at the start of every export.
 func removeStaleExportFrames() {
     let fm = FileManager.default, running = runningExports.withLock { $0 }
     for url in (try? fm.contentsOfDirectory(at: fm.temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
-    where url.lastPathComponent.hasSuffix("-frames") && !running.contains(url.lastPathComponent) {
+    where (url.lastPathComponent.hasSuffix("-frames") || url.lastPathComponent.hasSuffix("-reel")) && !running.contains(url.lastPathComponent) {
         try? fm.removeItem(at: url)
     }
 }

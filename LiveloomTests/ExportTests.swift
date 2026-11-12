@@ -862,12 +862,16 @@ final class ExportTests: XCTestCase {
     /// Intermediates left by an export that was killed mid-way are swept by the next export.
     func testStaleExportFramesAreRemovedByTheNextExport() async throws {
         let stale = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "-frames")
-        try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: true)
-        try Data(count: 1000).write(to: stale.appendingPathComponent("0-0.jpg"))
+        let staleReel = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + "-reel") // a killed Recap Reel's
+        for dir in [stale, staleReel] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try Data(count: 1000).write(to: dir.appendingPathComponent("0-0.jpg"))
+        }
         let rects = Layout.templates(count: 2)[0].rects
         let photo = try await exportPhoto(items: [try stillItem(quadrants()), try stillItem(quadrants())], rects: rects, canvas: CanvasAspect.square.size)
         defer { try? FileManager.default.removeItem(at: photo) }
         XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path), "stale intermediates were not removed")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staleReel.path), "a stale Recap Reel's frames were not removed")
     }
 
     func testTwelve48MPStillsStayWithinMemory() async throws {
