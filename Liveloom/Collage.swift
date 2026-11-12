@@ -361,7 +361,9 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = false
-        return UIGraphicsImageRenderer(size: canvas, format: format).image { drawMotionLayer(style.motion, over: over, t: t, cover: cover, size: canvas, in: $0.cgContext) }
+        return UIGraphicsImageRenderer(size: canvas, format: format).image {
+            drawMotionLayer(style.motion, over: over, cells: unitFrames, t: t, cover: cover, size: canvas, in: $0.cgContext)
+        }
             .cgImage.map { CIImage(cgImage: $0) }
     }
     /// `image` with its alpha scaled by `a`.

@@ -1012,10 +1012,11 @@ struct ContentView: View {
             let moving = style.motion != nil && playing, duration = collageDuration(items, length: length, motion: style.motion)
             TimelineView(.animation(minimumInterval: 1 / 30, paused: !moving)) { tl in
             let t = previewTime(elapsed: tl.date.timeIntervalSinceReferenceDate, duration: duration, reduceMotion: !moving)
-            let pose = poses(style.motion, cells: motionFrames(placed, count: items.count, canvas: size), overlays: overlays, t: t, cover: coverTime(duration))
+            let frames = motionFrames(placed, count: items.count, canvas: size)
+            let pose = poses(style.motion, cells: frames, overlays: overlays, t: t, cover: coverTime(duration))
             ZStack(alignment: .topLeading) {
                 BackdropView(top: backdrop.top, bottom: backdrop.bottom, size: size)
-                if style.motion != nil { motionCanvas(over: false, t: t, duration: duration) }
+                if style.motion != nil { motionCanvas(over: false, cells: frames, t: t, duration: duration) }
                 ForEach(placed.filter { items.indices.contains($0.item) }.map { (id: items[$0.item].id, cell: $0) }, id: \.id) { entry in
                     let p = entry.cell, i = p.item, cell = p.photo
                     let item = items[i], cellPose = pose.cells.indices.contains(i) ? pose.cells[i] : .rest
@@ -1074,7 +1075,7 @@ struct ContentView: View {
                         .accessibilityAction(named: "Swap with next cell") { _ = swap(i, (i + 1) % items.count) }
                         .accessibilityIdentifier("cell-\(i)")
                 }
-                if style.motion != nil { motionCanvas(over: true, t: t, duration: duration).zIndex(1000) }
+                if style.motion != nil { motionCanvas(over: true, cells: frames, t: t, duration: duration).zIndex(1000) }
                 if free == nil { // the grid lies in what the title space leaves
                     let ts = style.titleSpace, top = ts.top(style.titleSpaceSize)
                     let band = CGSize(width: size.width, height: size.height * (1 - top - ts.bottom(style.titleSpaceSize)))
@@ -1126,9 +1127,9 @@ struct ContentView: View {
     }
 
     /// The choreography's own layer (confetti, light leaks, the calendar block), drawn as the exporter draws it.
-    private func motionCanvas(over: Bool, t: Double, duration: Double) -> some View {
+    private func motionCanvas(over: Bool, cells: [CGRect], t: Double, duration: Double) -> some View {
         Canvas { ctx, size in
-            ctx.withCGContext { drawMotionLayer(style.motion, over: over, t: t, cover: coverTime(duration), size: size, in: $0) }
+            ctx.withCGContext { drawMotionLayer(style.motion, over: over, cells: cells, t: t, cover: coverTime(duration), size: size, in: $0) }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

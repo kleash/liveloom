@@ -61,11 +61,21 @@ private func cellPose(_ m: Motion, _ k: Int, of n: Int, frame f: CGRect, t: Doub
         p.dy = (1 - easeOutCubic(progress(t, 0, 0.55))) * 1.05 + 0.006 * idling(t, cover: cover, k: 0)
         let q = t - waveStart(k, of: n, from: 0.5, dur: 0.25)
         p.contentOpacity = q < 0 ? 0 : q >= 0.25 ? 1 : [1, 0.15, 0.85, 0.3, 1][min(4, Int(q / 0.05))]
-    case .tearOff:
-        break
+    case .tearOff: // the calendar block: pages tear off one by one, January first, and fly to their places
+        let b = block(f), s = waveStart(k, of: n, from: 0.22, dur: 0.4), q = progress(t, s, 0.4), e = easeOutCubic(q)
+        let side: CGFloat = k % 2 == 0 ? -1 : 1, scale = b.scale + (1 - b.scale) * e
+        p.dx = (1 - e) * (b.center.x - f.midX)
+        p.dy = (1 - e) * (b.center.y - f.midY) - 0.12 * bump(q) // lifted as it flies
+        p.scaleX = scale
+        p.scaleY = scale * (1 - 0.3 * bump(q)) // curled
+        p.rotation = side * 0.5 * bump(q) + 0.02 * idle // then sways
+        p.z = q <= 0 ? Double(100 - k) : q < 1 ? 300 : 0 // stacked with January on top, flying over everything
     }
     return p
 }
+
+/// Where the tear-off calendar's block stands: a page `f` (unit canvas) shrunk or grown to half the canvas width, centred.
+private func block(_ f: CGRect) -> (center: CGPoint, scale: CGFloat) { (CGPoint(x: 0.5, y: 0.56), 0.5 / max(f.width, 0.01)) }
 
 private func overlayPose(_ m: Motion, title: Bool, index j: Int, t: Double, cover: Double) -> Pose {
     var p = Pose()
@@ -75,10 +85,14 @@ private func overlayPose(_ m: Motion, title: Bool, index j: Int, t: Double, cove
         case .reveal: // lands, then a small pulse
             let s = 1 + 0.08 * bump(progress(t, 0.85, 0.3))
             p.scaleX = s; p.scaleY = s
-        case .toss, .filmAdvance, .tearOff:
+        case .tearOff: // drops in once the pages are down
+            let e = easeOutBack(progress(t, 0.85, 0.32))
+            p.dy = (e - 1) * 0.12
+            p.opacity = progress(t, 0.85, 0.08)
+        case .toss, .filmAdvance:
             break
         }
-        p.dy = 0.004 * idle
+        p.dy += 0.004 * idle
     } else { // stickers pop in last, then wiggle
         let e = progress(t, 0.8 + 0.04 * Double(min(j, 8)), 0.22)
         p.scaleX = max(0.001, easeOutBack(e)); p.scaleY = p.scaleX
@@ -90,7 +104,7 @@ private func overlayPose(_ m: Motion, title: Bool, index j: Int, t: Double, cove
 
 /// Draws the choreography's own layer at `t` on a canvas of `size` (top-left origin): under the cells (`over` false)
 /// or over them. The preview's Canvas and the exporter both call this; nothing is drawn where `hasMotionLayer` is false.
-func drawMotionLayer(_ m: Motion?, over: Bool, t: Double, cover: Double, size: CGSize, in cg: CGContext) {
+func drawMotionLayer(_ m: Motion?, over: Bool, cells: [CGRect], t: Double, cover: Double, size: CGSize, in cg: CGContext) {
     guard let m, hasMotionLayer(m, over: over, t: t, cover: cover) else { return }
     let w = size.width, h = size.height
     switch m {
@@ -125,9 +139,51 @@ func drawMotionLayer(_ m: Motion?, over: Bool, t: Double, cover: Double, size: C
                 cg.fillEllipse(in: CGRect(x: seeded(j, frame &* 3 &+ 2) * w, y: seeded(j, frame &* 3 &+ 3) * h, width: r, height: r))
             }
         }
-    case .toss, .tearOff:
+    case .tearOff:
+        guard let first = cells.first else { return }
+        let b = block(first), pw = first.width * b.scale * w, ph = first.height * b.scale * h
+        let page = CGRect(x: b.center.x * w - pw / 2, y: b.center.y * h - ph / 2, width: pw, height: ph)
+        if !over { // the backboard under the stack, gone once the last page has left
+            cg.setAlpha(1 - progress(t, waveStart(cells.count - 1, of: cells.count, from: 0.22, dur: 0.4) + 0.1, 0.2))
+            cg.setFillColor(UIColor(white: 0.18, alpha: 1).cgColor)
+            cg.addPath(CGPath(roundedRect: page.insetBy(dx: -0.04 * pw, dy: -0.04 * pw), cornerWidth: 0.03 * pw, cornerHeight: 0.03 * pw, transform: nil))
+            cg.fillPath()
+            cg.setFillColor(UIColor(white: 0.32, alpha: 1).cgColor)
+            cg.fill(CGRect(x: page.minX - 0.04 * pw, y: page.minY - 0.06 * pw, width: pw * 1.08, height: 0.08 * pw))
+            return
+        }
+        // The "2026" cover page tears off first, curling up and away.
+        let q = progress(t, 0.05, 0.3)
+        cg.setAlpha(1 - q)
+        cg.translateBy(x: page.midX + q * 0.35 * w, y: page.minY - q * 0.6 * h)
+        cg.rotate(by: q * 0.9)
+        cg.scaleBy(x: 1, y: 1 - 0.3 * bump(q))
+        cg.setShadow(offset: CGSize(width: 0, height: 0.02 * pw), blur: 0.06 * pw, color: UIColor(white: 0, alpha: 0.4).cgColor)
+        cg.addPath(tornPage(CGRect(x: -pw / 2, y: 0, width: pw, height: ph)))
+        cg.setFillColor(cgColor(hex: "#F7F2EA"))
+        cg.fillPath()
+        cg.setShadow(offset: .zero, blur: 0)
+        let year = NSAttributedString(string: String(Recap.year()), attributes: [.font: textFont(.strong, size: 0.36 * pw), .foregroundColor: UIColor(cgColor: cgColor(hex: "#1F1D1A"))])
+        UIGraphicsPushContext(cg)
+        year.draw(at: CGPoint(x: -year.size().width / 2, y: ph / 2 - year.size().height / 2))
+        UIGraphicsPopContext()
+    case .toss:
         break
     }
+}
+
+/// A calendar page `r` (top-left origin) whose top edge is torn along its perforation: small teeth.
+func tornPage(_ r: CGRect) -> CGPath {
+    let p = CGMutablePath(), teeth = 24, tooth = r.width / CGFloat(teeth)
+    p.move(to: CGPoint(x: r.minX, y: r.maxY))
+    p.addLine(to: CGPoint(x: r.minX, y: r.minY))
+    for j in 0..<teeth {
+        p.addLine(to: CGPoint(x: r.minX + (CGFloat(j) + 0.5) * tooth, y: r.minY + tooth * (0.35 + 0.3 * seeded(j, 31))))
+        p.addLine(to: CGPoint(x: r.minX + CGFloat(j + 1) * tooth, y: r.minY))
+    }
+    p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+    p.closeSubpath()
+    return p
 }
 
 /// Whether drawMotionLayer draws anything: the exporter skips the layer (and its drawing) otherwise.
@@ -135,7 +191,8 @@ func hasMotionLayer(_ m: Motion?, over: Bool, t: Double, cover: Double) -> Bool 
     switch m {
     case .reveal: !over && ambientFade(t, cover: cover) > 0
     case .filmAdvance: over && ((t > 0.5 && t < 1.15) || ambientFade(t, cover: cover) > 0)
-    case .toss, .tearOff, nil: false
+    case .tearOff: over ? t < 0.35 : t < 1.1 // the cover page, then the backboard
+    case .toss, nil: false
     }
 }
 

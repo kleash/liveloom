@@ -568,7 +568,9 @@ func decorationImage(_ d: FreeTemplate.Decoration, size: CGSize, over: Bool, sca
         }
         (d == .film ? UIColor(white: 0.07, alpha: 1) : UIColor(white: 0.98, alpha: 1)).setFill()
         // Film and booth frames stack edge to edge: a sliver of overlap hides the anti-aliased seam between them.
-        UIBezierPath(rect: d == .film || d == .strip ? frame.insetBy(dx: 0, dy: -0.01 * s) : frame).fill()
+        if d == .calendar { cg.addPath(tornPage(frame)); cg.fillPath() } else { // torn off along its perforation
+            UIBezierPath(rect: d == .film || d == .strip ? frame.insetBy(dx: 0, dy: -0.01 * s) : frame).fill()
+        }
         if d == .film {
             cg.setShadow(offset: .zero, blur: 0)
             UIColor(white: 0.95, alpha: 1).setFill()
@@ -578,7 +580,11 @@ func decorationImage(_ d: FreeTemplate.Decoration, size: CGSize, over: Bool, sca
             let w = size.width
             cg.setShadow(offset: .zero, blur: 0)
             UIColor(cgColor: cgColor(hex: calendarColors[index % 12])).setFill()
+            cg.saveGState()
+            cg.addPath(tornPage(frame))
+            cg.clip()
             UIBezierPath(rect: CGRect(x: 0, y: 0, width: w, height: 0.33 * w)).fill()
+            cg.restoreGState()
             let number = NSAttributedString(string: String(format: "%02d", index % 12 + 1), attributes: [
                 .font: textFont(.strong, size: 0.2 * w), .foregroundColor: UIColor.white])
             let n = number.size()
