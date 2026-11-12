@@ -1,6 +1,6 @@
 # App Privacy ("nutrition label") answers
 
-**Decision needed from you:** choose answer A or B below for the Claude features. Everything else is settled.
+**Decided (2026-11-12): answer A, "Data Not Collected".** The developer receives nothing; the optional Claude features run under the user's own Anthropic key. The analysis below is kept for reference; if App Review asks, switch to answer B and update PrivacyInfo.xcprivacy to match.
 
 Source for the definitions quoted here: Apple, *App privacy details on the App Store*,
 https://developer.apple.com/app-store/app-privacy-details/ (read 2026-11-12), and App Review Guidelines 5.1.1 and
