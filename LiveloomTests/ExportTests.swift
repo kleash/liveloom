@@ -562,6 +562,48 @@ final class ExportTests: XCTestCase {
         }
     }
 
+    /// The Recap's reveal with 12 moving clips, One by one: at frame 24 the first months play while the last still hold
+    /// their first frame, and the cover has every month alive. Leaves a strip of frames 0, 6, 12, 18, 24 and 36 in
+    /// /tmp/liveloom-shots/recap for judging the wave by eye.
+    func testRevealOneByOneWave() async throws {
+        let colors: [(CIColor, Double)] = (0..<12).map { (j: Int) -> (CIColor, Double) in
+            let c = UIColor(hue: CGFloat(j) / 12, saturation: 0.7, brightness: 0.9, alpha: 1)
+            return (CIColor(color: c), 0.25)
+        }
+        let clip = try await makeVideo(colors, look: movingNoise)
+        defer { try? FileManager.default.removeItem(at: clip) }
+        let items = try await Array(repeating: clip, count: 12).asyncMap { try await CollageItem(video: $0) }
+        let s = Recap.apply(.reveal, to: DesignState(items: items, layout: Recap.grid, free: nil, style: CollageStyle(), overlays: []), aspect: .story, year: 2026).state
+        XCTAssertEqual(s.style.start, .oneByOne)
+        let canvas = CanvasAspect.story.size
+        let out = try await exportLivePhoto(items: s.items, layout: .grid(Recap.grid.rects), canvas: canvas, style: s.style, overlays: s.overlays)
+        defer { for url in [out.photo, out.video] { try? FileManager.default.removeItem(at: url) } }
+        let cells = placedCells(.grid(Recap.grid.rects), in: canvas, style: s.style).map { $0.photo.insetBy(dx: $0.photo.width * 0.3, dy: $0.photo.height * 0.3) }
+        let first = try await pixels(out.video, at: 0), at24 = try await pixels(out.video, at: 24.0 / 30)
+        XCTAssertGreaterThan(distance(mean(samples(at24, cells[0])), mean(samples(first, cells[0]))), 0.1, "January isn't playing by frame 24")
+        XCTAssertLessThan(distance(mean(samples(at24, cells[11])), mean(samples(first, cells[11]))), 0.05, "December started before its turn")
+        let cover = bitmap(try XCTUnwrap(CGImageSourceCreateWithURL(out.photo as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }))
+        for k in 0..<12 { XCTAssertGreaterThan(distance(mean(samples(cover, cells[k])), mean(samples(first, cells[k]))), 0.1, "month \(k + 1) still on the cover") }
+
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: out.video))
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        let frames = [0, 6, 12, 18, 24, 36], w = 270, h = 480, pad = 8
+        let ctx = CGContext(data: nil, width: frames.count * (w + pad) - pad, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        ctx.setFillColor(gray: 1, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: ctx.width, height: h))
+        for (n, f) in frames.enumerated() {
+            let image = try await generator.image(at: CMTime(value: CMTimeValue(f), timescale: 30)).image
+            ctx.draw(image, in: CGRect(x: n * (w + pad), y: 0, width: w, height: h))
+        }
+        let dir = URL(fileURLWithPath: "/tmp/liveloom-shots/recap")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(dir.appendingPathComponent("one-by-one-frames-0-6-12-18-24-36.jpg") as CFURL, "public.jpeg" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, try XCTUnwrap(ctx.makeImage()), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+    }
+
     func testDraftKeepsTheStartAndOldDraftsStartTogether() async throws {
         let items = [try stillItem(quadrants()), try stillItem(quadrants())]
         defer { removeFiles(items) }

@@ -114,6 +114,35 @@ extension WalkthroughUITests {
         sleep(1)
         shot("recap")
 
+        // The four Recap designs, an export of one, and the highlight cover; shots in /tmp/liveloom-shots/recap
+        let redesign = shotDir
+        shotDir = URL(fileURLWithPath: "/tmp/liveloom-shots/recap")
+        try? FileManager.default.createDirectory(at: shotDir, withIntermediateDirectories: true)
+        XCTAssertTrue(el("recapDesignPicker").exists, "the Recap's design picker is missing")
+        XCTAssertTrue(el("recapDesign-reveal").isSelected, "the reveal isn't the default")
+        for design in ["photoDump", "filmReel", "tearOff", "reveal"] {
+            el("recapDesign-\(design)").tap()
+            XCTAssertTrue(el("recapDesign-\(design)").isSelected, "\(design) didn't take")
+            XCTAssertEqual(el("caption-0").label.lowercased(), "caption: jan", "\(design): January's caption")
+            XCTAssertEqual(el("caption-11").label.lowercased(), "caption: dec", "\(design): December's caption")
+            sleep(2)
+            shot("app-\(design)")
+        }
+        el("recapDesign-tearOff").tap()
+        el("createButton").tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 300), "the Recap's result screen is missing")
+        usleep(800_000)
+        shot("app-tearOff-result")
+        el("resultDone").tap()
+        XCTAssertTrue(result.waitForNonExistence(timeout: 5))
+        el("moreExportsButton").tap()
+        let cover = el("highlightCoverButton")
+        XCTAssertTrue(cover.waitForExistence(timeout: 5), "Save highlight cover is missing from the More menu")
+        cover.tap()
+        XCTAssertTrue(labeled("label BEGINSWITH %@", "Highlight cover saved").waitForExistence(timeout: 20), "the highlight cover wasn't saved")
+        shot("app-cover-saved")
+        shotDir = redesign
+
         // XL text: the toolbar and the Style panel still fit
         app.terminate()
         app.launchArguments = ["-UITesting", "-seenIntro", "YES", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXL"]

@@ -155,6 +155,7 @@ struct Caption: Codable, Equatable {
     var color: String? // sRGB hex (the solid box's colour); nil (and older drafts): white, or black on the light box
     var center: CGPoint? // where it was dragged: its centre in the unit cell (top-left origin); nil is `position`'s preset
     var align: Overlay.Align? // nil (and older drafts) is centred
+    var onFrame: Bool? // drawn on the cell's whole frame (a print's border, a page's header) rather than its picture; nil is the picture
 
     /// The centre asked for; the bar is then kept inside the cell's padding, so y 0 hugs the top and 1 the bottom.
     var point: CGPoint { center ?? position.point }
@@ -263,8 +264,8 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
     let canvasRect = CGRect(origin: .zero, size: canvas)
     let ci = { (r: CGRect) in CGRect(x: r.minX, y: canvas.height - r.maxY, width: r.width, height: r.height) } // Core Image is bottom-left
     var cells = [CGRect](repeating: .zero, count: items.count) // each item's picture area
-    var photos = cells // the same, top-left origin
-    for p in placed { cells[p.item] = ci(p.photo); photos[p.item] = p.photo }
+    var areas = cells // where each item's caption is drawn, top-left origin
+    for p in placed { cells[p.item] = ci(p.photo); areas[p.item] = p.captionArea(items[p.item].caption) }
 
     let spans = items.filter { $0.video != nil }.map { $0.trimEnd - $0.trimStart }
     let duration = spans.isEmpty ? 2.0 : min(length, spans.max()!)
@@ -317,9 +318,11 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
         }
     }
     let frameFile = { (k: Int, i: Int) in framesDir.appendingPathComponent("\(k)-\(i).jpg") }
-    let captions: [CIImage?] = items.indices.map { k in // drawn at the cell's size, placed on the cell
-        captionImage(clearOfMark(items[k].caption, area: photos[k], canvas: canvas, mark: style.mark), size: CGSize(width: cells[k].width.rounded(), height: cells[k].height.rounded())).map {
-            CIImage(cgImage: $0).transformed(by: CGAffineTransform(translationX: cells[k].minX, y: cells[k].minY))
+    let captions: [CIImage?] = items.indices.map { k in // drawn at its area's size, placed on it
+        let area = ci(areas[k])
+        return captionImage(clearOfMark(items[k].caption, area: areas[k], canvas: canvas, mark: style.mark),
+                            size: CGSize(width: area.width.rounded(), height: area.height.rounded())).map {
+            CIImage(cgImage: $0).transformed(by: CGAffineTransform(translationX: area.minX, y: area.minY))
         }
     }
     let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -330,7 +333,7 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
     let looks = placed.map { p in
         let m = decorationMargin(p.frame.size), at = ci(p.frame).insetBy(dx: -m, dy: -m).origin
         let decoration = { (over: Bool) in
-            decorationImage(p.decoration, size: p.frame.size, over: over, scale: 1).map { CIImage(cgImage: $0).transformed(by: CGAffineTransform(translationX: at.x, y: at.y)) }
+            decorationImage(p.decoration, size: p.frame.size, over: over, scale: 1, index: p.item).map { CIImage(cgImage: $0).transformed(by: CGAffineTransform(translationX: at.x, y: at.y)) }
         }
         let mask = p.mask.flatMap { path in
             let r = path.boundingBoxOfPath.integral
@@ -339,7 +342,7 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
         let c = CGPoint(x: p.frame.midX, y: canvas.height - p.frame.midY) // clockwise on screen is negative in y-up space
         let turn = p.rotation == 0 ? nil : CGAffineTransform(translationX: -c.x, y: -c.y).concatenating(CGAffineTransform(rotationAngle: -p.rotation))
             .concatenating(CGAffineTransform(translationX: c.x, y: c.y))
-        return (k: p.item, mask: mask, under: decoration(false), over: decoration(true), turn: turn)
+        return (k: p.item, mask: mask, under: decoration(false), over: decoration(true), turn: turn, onFrame: items[p.item].caption.onFrame == true)
     }
     let animatedUntil = overlays.map(\.animationLength).max() ?? 0
     /// Overlays for frame `i`; the key photo (and so the photo export) always shows them finished.
@@ -357,12 +360,13 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
                 .transformed(by: CGAffineTransform(translationX: clip.integral.minX, y: clip.integral.minY)).cropped(to: clip)
             else { throw CollageError("Item \(k + 1) has no picture.") }
             // shortcut: captions are clipped by the cell's shape, so a bottom caption in a heart loses its ends; inset them per shape if that's seen.
-            if let caption = captions[k] { content = caption.composited(over: content).cropped(to: clip) }
+            if let caption = captions[k], !look.onFrame { content = caption.composited(over: content).cropped(to: clip) }
             if let mask = look.mask {
                 content = content.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: CIImage.empty(), kCIInputMaskImageKey: mask])
             }
             if let under = look.under { content = content.composited(over: under) }
             if let over = look.over { content = over.composited(over: content) }
+            if let caption = captions[k], look.onFrame { content = caption.composited(over: content) }
             if let turn = look.turn { content = content.transformed(by: turn) }
             image = content.composited(over: image)
         }

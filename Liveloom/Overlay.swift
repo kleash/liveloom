@@ -48,8 +48,11 @@ struct Overlay: Codable, Equatable, Identifiable {
     }
     enum Shape: String, Codable, CaseIterable { case heart, star, arrow, bubble, sparkle, tape }
     enum Place: String, Codable, CaseIterable { case header = "Header", middle = "Middle", footer = "Footer" }
-    /// How it enters at the start of the clip; typewriter is for text only.
-    enum Animation: String, Codable, CaseIterable { case none = "None", fade = "Fade", slideUp = "Slide up", pop = "Pop", typewriter = "Typewriter" }
+    /// How it enters at the start of the clip; typewriter and roll are for text only. Roll is an odometer: a number rolls
+    /// up from the one before it (2025 to 2026), other text rolls up into place.
+    enum Animation: String, Codable, CaseIterable {
+        case none = "None", fade = "Fade", slideUp = "Slide up", pop = "Pop", typewriter = "Typewriter", roll = "Roll"
+    }
 
     var id = UUID()
     var kind = Kind.text
@@ -73,6 +76,7 @@ struct Overlay: Codable, Equatable, Identifiable {
         switch animation {
         case .none: 0
         case .typewriter: kind == .text ? min(1.2, 0.06 * Double(text.count)) : 0
+        case .roll: kind == .text ? 0.8 : 0
         default: 0.6
         }
     }
@@ -270,9 +274,17 @@ func overlayImage(_ overlays: [Overlay], size: CGSize, time: Double? = nil) -> C
                 let c = 1.7, q = p - 1, scale = max(1 + (c + 1) * pow(q, 3) + c * pow(q, 2), 0.001)
                 cg.setAlpha(min(1, p * 4))
                 cg.scaleBy(x: scale, y: scale)
-            case .none, .typewriter: break
+            case .none, .typewriter, .roll: break
             }
             cg.rotate(by: o.rotation * .pi / 180)
+            if o.animation == .roll, p < 1 { // inside its own box, the number before moves up and out as this one comes in
+                let h = content.size.height
+                cg.clip(to: CGRect(x: -content.size.width, y: -h / 2, width: 2 * content.size.width, height: h))
+                cg.translateBy(x: 0, y: (1 - ease) * h)
+                var before = o
+                before.text = Int(o.text.trimmingCharacters(in: .whitespacesAndNewlines)).map { String($0 - 1) } ?? ""
+                if let b = overlayContent(before, width: size.width) { cg.saveGState(); cg.translateBy(x: 0, y: -h); b.draw(); cg.restoreGState() }
+            }
             content.draw()
             cg.restoreGState()
         }
@@ -449,7 +461,7 @@ private struct AnimationRow: View {
         HStack {
             // Not $overlay.animation: that's Binding's own animation(_:).
             Picker("Animation", selection: Binding(get: { overlay.animation }, set: { overlay.animation = $0 })) {
-                ForEach(Overlay.Animation.allCases.filter { $0 != .typewriter || overlay.kind == .text }, id: \.self) { Text($0.rawValue) }
+                ForEach(Overlay.Animation.allCases.filter { ($0 != .typewriter && $0 != .roll) || overlay.kind == .text }, id: \.self) { Text($0.rawValue) }
             }
             .accessibilityIdentifier("overlayAnimation")
             Button("Play", systemImage: "play.fill") { play() }

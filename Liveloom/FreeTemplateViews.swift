@@ -2,18 +2,21 @@ import SwiftUI
 
 /// One placed cell in the preview: its decoration under and over `content` (the picture, sized to cell.photo), tilted
 /// about the frame's centre, at the frame's position in a top-leading ZStack. Touches land on the picture's outline
-/// (or the whole frame when decorated), so overlapping split cells each get their own taps.
+/// (or the whole frame when decorated), so overlapping split cells each get their own taps. `caption` is one drawn on the
+/// frame (Caption.onFrame), over the decoration.
 struct PlacedCellView<Content: View>: View {
     let cell: PlacedCell
+    var caption: Caption?
     @ViewBuilder var content: Content
 
     var body: some View {
         let f = cell.frame, m = decorationMargin(f.size)
         Color.clear
             .frame(width: f.width, height: f.height)
-            .background(alignment: .topLeading) { DecorationView(decoration: cell.decoration, size: f.size, over: false).offset(x: -m, y: -m) }
+            .background(alignment: .topLeading) { DecorationView(decoration: cell.decoration, size: f.size, over: false, index: cell.item).offset(x: -m, y: -m) }
             .overlay(alignment: .topLeading) { content.offset(x: cell.photo.minX - f.minX, y: cell.photo.minY - f.minY) }
-            .overlay(alignment: .topLeading) { DecorationView(decoration: cell.decoration, size: f.size, over: true).offset(x: -m, y: -m) }
+            .overlay(alignment: .topLeading) { DecorationView(decoration: cell.decoration, size: f.size, over: true, index: cell.item).offset(x: -m, y: -m) }
+            .overlay { if let caption { CaptionOverlay(caption: caption, size: f.size) } }
             .contentShape(CellMask(path: cell.decoration == .none ? cell.mask : nil, origin: f.origin))
             .rotationEffect(.radians(cell.rotation))
             .offset(x: f.minX, y: f.minY)
@@ -35,11 +38,12 @@ struct DecorationView: View {
     let decoration: FreeTemplate.Decoration
     let size: CGSize
     let over: Bool
+    var index = 0
     @Environment(\.displayScale) private var scale
 
     var body: some View {
         let m = decorationMargin(size)
-        if let image = decorationImage(decoration, size: size, over: over, scale: scale) {
+        if let image = decorationImage(decoration, size: size, over: over, scale: scale, index: index) {
             Image(decorative: image, scale: scale).resizable()
                 .frame(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
                 .frame(width: size.width + 2 * m, height: size.height + 2 * m, alignment: .topLeading)

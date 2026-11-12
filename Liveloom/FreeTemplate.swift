@@ -15,7 +15,8 @@ struct FreeTemplate: Codable, Equatable {
     enum Shape: String, Codable { case rect, circle, heart, arch, hexagon, blob, polygon }
     /// polaroid: white frame with a thick bottom and a shadow; tape: thin white border, shadow and a tape strip;
     /// film: black frame with sprocket holes; strip: white photo-booth border, no shadow (stacked cells join up).
-    enum Decoration: String, Codable { case none, polaroid, film, tape, strip }
+    /// calendar: a page with a coloured header band, its number and binder rings (the Recap's tear-off calendar).
+    enum Decoration: String, Codable { case none, polaroid, film, tape, strip, calendar }
 
     struct Cell: Codable, Equatable {
         var frame: CGRect // in the unit canvas, top-left origin
@@ -32,18 +33,20 @@ struct FreeTemplate: Codable, Equatable {
     var background: [String] // one sRGB hex colour, or two for a top-to-bottom gradient
     var titleSpace: TitleSpace? // the bands it was generated to leave free; nil is none (and older drafts)
     var titleSpaceSize: CGFloat? // their height; nil without title space, or 14% in templates saved before it could be set
+    var recap: Recap.Design? // the Recap design it was made for (the tear-off calendar has its own pages); nil otherwise
 
     /// `family` laid out for `n` cells on `aspect`, inside what `titleSpace` leaves; deterministic (a fixed seeded
     /// sequence stands in for randomness).
     init(_ family: Family, count n: Int, aspect: CanvasAspect, background: [String]? = nil, titleSpace: TitleSpace = .none,
-         titleSpaceSize: CGFloat = TitleSpace.defaultSize) {
+         titleSpaceSize: CGFloat = TitleSpace.defaultSize, recap: Recap.Design? = nil) {
         self.family = family
+        self.recap = recap
         self.aspect = aspect
         self.background = background ?? family.background
         self.titleSpace = titleSpace == .none ? nil : titleSpace
         self.titleSpaceSize = titleSpace == .none ? nil : titleSpaceSize
         let top = titleSpace.top(titleSpaceSize), k = 1 - top - titleSpace.bottom(titleSpaceSize)
-        cells = family.cells(n, aspect.size.width / aspect.size.height / k).map { c in
+        cells = family.cells(n, aspect.size.width / aspect.size.height / k, calendar: recap == .tearOff).map { c in
             var c = c
             c.frame = CGRect(x: c.frame.minX, y: top + c.frame.minY * k, width: c.frame.width, height: c.frame.height * k)
             return c
@@ -60,7 +63,7 @@ struct FreeTemplate: Codable, Equatable {
     /// The same family for `n` cells (add/remove photos), another canvas or other title space, keeping the background.
     func regenerated(count n: Int, aspect: CanvasAspect? = nil, titleSpace: TitleSpace? = nil, titleSpaceSize: CGFloat? = nil) -> FreeTemplate {
         FreeTemplate(family, count: n, aspect: aspect ?? self.aspect, background: background, titleSpace: titleSpace ?? space,
-                     titleSpaceSize: titleSpaceSize ?? spaceSize)
+                     titleSpaceSize: titleSpaceSize ?? spaceSize, recap: recap)
     }
 
     var backdrop: Backdrop {
@@ -131,7 +134,7 @@ extension FreeTemplate.Family {
     }
 
     /// Cells for `n` items on a canvas of aspect `a` (width / height).
-    fileprivate func cells(_ n: Int, _ a: CGFloat) -> [FreeTemplate.Cell] {
+    fileprivate func cells(_ n: Int, _ a: CGFloat, calendar: Bool = false) -> [FreeTemplate.Cell] {
         let h = 1 / a // the canvas is 1 wide and h tall in "width units", so squares stay square
         typealias Cell = FreeTemplate.Cell
         // A box in width units to a cell, scaled by `s` about its centre and nudged by (dx, dy).
@@ -143,6 +146,7 @@ extension FreeTemplate.Family {
         }
         // Staggered rows where they give boxes as large as plain rows do, plain rows where those are larger.
         func larger(_ a: [CGRect], _ b: [CGRect]) -> [CGRect] { b[0].width * b[0].height > a[0].width * a[0].height * 1.0001 ? b : a }
+        if calendar { return fitted(pack(n, height: h, boxAspect: 0.7...0.85, margin: 0.04).map { cell($0, 0.92, .rect, .calendar) }, aspect: a) }
         let out: [Cell]
         switch self {
         case .circles:
@@ -163,8 +167,9 @@ extension FreeTemplate.Family {
             }
         case .polaroidScatter:
             out = pack(n, height: h, boxAspect: 0.7...1, margin: 0.07).enumerated().map { i, b in
-                cell(b, 1.12, dx: (seeded(i, 7) - 0.5) * 0.12 * b.width, dy: (seeded(i, 8) - 0.5) * 0.12 * b.height,
-                     rotation: Double((seeded(i, 9) - 0.5) * 20), z: Int(seeded(i, 10) * 1000), .polaroid)
+                // From 10 on (a photo dump): bigger prints that overlap, each over the next so every bottom border shows.
+                cell(b, n >= 10 ? 1.22 : 1.12, dx: (seeded(i, 7) - 0.5) * 0.12 * b.width, dy: (seeded(i, 8) - 0.5) * 0.12 * b.height,
+                     rotation: Double((seeded(i, 9) - 0.5) * 20), z: n >= 10 ? -i : Int(seeded(i, 10) * 1000), .polaroid)
             }
         case .polaroidStack:
             out = pack(n, height: h, boxAspect: 0.85...1.2, margin: 0.08).enumerated().map { i, b in
@@ -414,6 +419,9 @@ struct PlacedCell: Equatable {
     var mask: CGPath? // the picture's outline; nil is the photo rect itself
     var rotation: CGFloat // radians, clockwise about the frame's centre
     var decoration: FreeTemplate.Decoration
+
+    /// Where `caption` is drawn: the whole frame for a caption on it, else the picture.
+    func captionArea(_ caption: Caption) -> CGRect { caption.onFrame == true ? frame : photo }
 }
 
 /// The cells of `layout` on a canvas of `size`, in drawing order. The preview (in points) and every export (in pixels)
@@ -514,6 +522,7 @@ func decorationInsets(_ d: FreeTemplate.Decoration, _ size: CGSize) -> UIEdgeIns
     case .tape: return UIEdgeInsets(top: 0.04 * w, left: 0.04 * w, bottom: 0.04 * w, right: 0.04 * w)
     case .film: return UIEdgeInsets(top: 0.05 * w, left: 0.16 * w, bottom: 0.05 * w, right: 0.16 * w)
     case .strip: return UIEdgeInsets(top: 0.06 * w, left: 0.06 * w, bottom: 0.06 * w, right: 0.06 * w)
+    case .calendar: return UIEdgeInsets(top: 0.36 * w, left: 0.05 * w, bottom: 0.05 * w, right: 0.05 * w)
     }
 }
 
@@ -529,9 +538,13 @@ func sprocketHoles(_ size: CGSize) -> [CGRect] {
     }
 }
 
+/// The tear-off calendar's header bands, January to December.
+let calendarColors = ["#E8505B", "#F08A4B", "#E9A825", "#7CB342", "#2EB67D", "#1FA6A6", "#2D9CDB", "#4C6EF5", "#7B5CD6", "#B05CC8", "#E05297", "#C94040"]
+
 /// The decoration of a frame of `size` drawn under the picture (shadow and frame) or over it (tape), `scale` pixels per
-/// unit, covering the frame plus decorationMargin on every side; nil when there is nothing to draw.
-func decorationImage(_ d: FreeTemplate.Decoration, size: CGSize, over: Bool, scale: CGFloat) -> CGImage? {
+/// unit, covering the frame plus decorationMargin on every side; nil when there is nothing to draw. `index` is the
+/// cell's: a calendar page shows it as its number and colour.
+func decorationImage(_ d: FreeTemplate.Decoration, size: CGSize, over: Bool, scale: CGFloat, index: Int = 0) -> CGImage? {
     guard d != .none, !over || d == .tape, size.width >= 1, size.height >= 1 else { return nil }
     let m = decorationMargin(size), s = min(size.width, size.height)
     let format = UIGraphicsImageRendererFormat()
@@ -550,7 +563,7 @@ func decorationImage(_ d: FreeTemplate.Decoration, size: CGSize, over: Bool, sca
             UIBezierPath(rect: CGRect(x: -0.2 * size.width, y: -0.045 * s, width: 0.4 * size.width, height: 0.09 * s)).fill()
             return
         }
-        if d == .polaroid || d == .tape {
+        if d == .polaroid || d == .tape || d == .calendar {
             cg.setShadow(offset: CGSize(width: 0, height: 0.02 * s * scale), blur: 0.05 * s * scale, color: UIColor.black.withAlphaComponent(0.35).cgColor)
         }
         (d == .film ? UIColor(white: 0.07, alpha: 1) : UIColor(white: 0.98, alpha: 1)).setFill()
@@ -560,6 +573,24 @@ func decorationImage(_ d: FreeTemplate.Decoration, size: CGSize, over: Bool, sca
             cg.setShadow(offset: .zero, blur: 0)
             UIColor(white: 0.95, alpha: 1).setFill()
             for hole in sprocketHoles(size) { UIBezierPath(roundedRect: hole, cornerRadius: hole.height * 0.25).fill() }
+        }
+        if d == .calendar { // the header band and its number, then two binder rings through the top edge
+            let w = size.width
+            cg.setShadow(offset: .zero, blur: 0)
+            UIColor(cgColor: cgColor(hex: calendarColors[index % 12])).setFill()
+            UIBezierPath(rect: CGRect(x: 0, y: 0, width: w, height: 0.33 * w)).fill()
+            let number = NSAttributedString(string: String(format: "%02d", index % 12 + 1), attributes: [
+                .font: textFont(.strong, size: 0.2 * w), .foregroundColor: UIColor.white])
+            let n = number.size()
+            number.draw(at: CGPoint(x: w * 0.95 - n.width, y: 0.165 * w - n.height / 2))
+            for x in [0.28 * w, 0.72 * w] {
+                UIColor(white: 0, alpha: 0.35).setFill()
+                UIBezierPath(ovalIn: CGRect(x: x - 0.025 * w, y: 0.03 * w, width: 0.05 * w, height: 0.05 * w)).fill()
+                UIColor(white: 0.3, alpha: 1).setStroke()
+                let ring = UIBezierPath(roundedRect: CGRect(x: x - 0.02 * w, y: -0.07 * w, width: 0.04 * w, height: 0.13 * w), cornerRadius: 0.02 * w)
+                ring.lineWidth = 0.012 * w
+                ring.stroke()
+            }
         }
     }.cgImage
 }

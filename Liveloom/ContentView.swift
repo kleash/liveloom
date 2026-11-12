@@ -72,6 +72,8 @@ struct ContentView: View {
     @Environment(\.requestReview) private var requestReview
     @State private var recapPicking = false // the picker opened by the Recap preset
     @State private var recapPending: Recap.Design? // the next full load becomes this recap
+    @State private var recap: Recap.Design? // the Recap design on screen: its picker and the highlight cover show
+    @State private var recapPlaced: [UUID] = [] // the overlays it put down, its title first
     @State private var replayIntro = false // Show intro, once the About sheet has gone
     @State private var confirmNew = false // New collage with unsaved changes asks first
     @State private var cleanPrint: String? // `fingerprint` at the last export, draft save or draft open
@@ -176,7 +178,10 @@ struct ContentView: View {
         .onChange(of: scenePhase) { if scenePhase == .background { exportTask?.cancel() } } // GPU work isn't allowed in the background
         .onChange(of: saved) { templates = Layout.templates(count: items.count, saved: saved) }
         // shortcut: a new aspect regenerates the free template, dropping Arrange moves; scale them across if users mind.
-        .onChange(of: aspect) { if let f = free, f.aspect != aspect { free = f.regenerated(count: f.cells.count, aspect: aspect) } }
+        .onChange(of: aspect) {
+            if let f = free, f.aspect != aspect { free = f.regenerated(count: f.cells.count, aspect: aspect) }
+            if let recap { applyRecap(recap) } // its title is sized for the canvas
+        }
         .onChange(of: style.titleSpace) { fitTitleSpace() }
         .onChange(of: style.titleSpaceSize) { fitTitleSpace() } // live while the slider is dragged
         .sheet(isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
@@ -394,6 +399,7 @@ struct ContentView: View {
             designNote = ""
             claudeNote = ""
             draftID = draft.id
+            recap = nil
             status = "Draft opened."
             cleanPrint = fingerprint
         } catch {
@@ -466,7 +472,7 @@ struct ContentView: View {
                         .loomProminent()
                         .buttonBorderShape(.capsule)
                     }
-                    Button { recapPending = .grid; recapPicking = true } label: {
+                    Button { recapPending = .reveal; recapPicking = true } label: {
                         Label("\(String(Recap.year())) Recap", systemImage: "calendar")
                     }
                     .loomButton()
@@ -515,6 +521,7 @@ struct ContentView: View {
     private func stage(_ layout: Layout) -> some View {
         VStack(spacing: 8) {
             ViewThatFits(in: .horizontal) { topRow(iconOnly: false); topRow(iconOnly: true) }
+            if let recap { RecapDesignPicker(selected: recap) { d in applyRecap(d); haptic.play(.selection) }.disabled(arranging || progress != nil) }
             if swapFrom != nil {
                 HStack {
                     Text("Tap the photo to swap with").font(.callout.bold())
@@ -712,6 +719,11 @@ struct ContentView: View {
             Menu {
                 Button("New collage", systemImage: "plus.square.on.square", action: requestNewCollage)
                     .accessibilityIdentifier("newCollageButton")
+                if let recap {
+                    Button("Save highlight cover", systemImage: "circle.circle") { Task { await saveHighlightCover(recap) } }
+                        .accessibilityHint("Saves a square image of the year in this design's style, for a story highlight.")
+                        .accessibilityIdentifier("highlightCoverButton")
+                }
                 Divider()
                 Button("Save as Video", systemImage: "video") { exportTask = Task { await export(as: "Video") } }
                     .accessibilityIdentifier("saveVideoButton")
@@ -787,21 +799,41 @@ struct ContentView: View {
         }
     }
 
-    /// A Recap design on freshly loaded items: its layout for 12 (else the usual template), months in pick order, and
-    /// the year in a header band.
+    /// A Recap design, on freshly loaded items or in place of the one on screen (keeping the caption and title text).
     private func applyRecap(_ design: Recap.Design) {
-        if items.count == 12 { layout = design.layout }
-        free = nil
-        category = .grid
-        for (i, caption) in Recap.captions(count: items.count).enumerated() { items[i].caption = caption }
-        style.titleSpace = .header
-        overlays = [Recap.title(year: Recap.year(), titleSpaceSize: style.titleSpaceSize)]
+        let out = Recap.apply(design, to: DesignState(items: items, layout: layout, free: free, style: style, overlays: overlays), aspect: aspect,
+                              year: Recap.year(), placed: recap == nil ? [] : recapPlaced)
+        withAnimation(cellSpring) {
+            items = out.state.items
+            layout = out.state.layout
+            free = out.state.free
+        }
+        style = out.state.style
+        overlays = out.state.overlays
+        recap = design
+        recapPlaced = out.placed
+        category = free?.family.category ?? .grid
         selectedOverlay = nil
+    }
+
+    /// The Recap's highlight cover, saved to Photos as a plain image.
+    private func saveHighlightCover(_ design: Recap.Design) async {
+        do {
+            let url = try Recap.cover(design, year: Recap.year())
+            defer { try? FileManager.default.removeItem(at: url) }
+            _ = try await savePhoto(url)
+            status = "Highlight cover saved to Photos."
+            haptic.play(.success)
+        } catch {
+            status = "Couldn't save the cover: \(error.localizedDescription)"
+            haptic.play(.error)
+        }
     }
 
     /// Make another: a fresh start (the collage is saved in Photos). Look and export settings stay.
     private func startOver() {
         removeFiles(items + heldItems)
+        recap = nil
         undo = nil
         designs = DesignHistory()
         designNote = ""
@@ -947,7 +979,7 @@ struct ContentView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 10) {
                 ForEach(category.families, id: \.self) { family in
-                    let selected = free?.family == family
+                    let selected = free?.family == family && free?.recap == nil
                     Button {
                         withAnimation(cellSpring) {
                             free = FreeTemplate(family, count: items.count, aspect: aspect, titleSpace: style.titleSpace, titleSpaceSize: style.titleSpaceSize)
@@ -985,7 +1017,7 @@ struct ContentView: View {
                             LoopingPlayer(url: proxy, range: item.trimRange, look: item, fill: true).id(item.playbackKey)
                         }
                     }
-                        .overlay { CaptionOverlay(caption: clearOfMark(item.caption, area: cell, canvas: size, mark: style.mark), size: cell.size) }
+                        .overlay { if item.caption.onFrame != true { CaptionOverlay(caption: clearOfMark(item.caption, area: cell, canvas: size, mark: style.mark), size: cell.size) } }
                         .overlay {
                             if arranging { // dimmed, with a band sweeping across the collage while Claude works
                                 Color.black.opacity(0.35)
@@ -1000,7 +1032,7 @@ struct ContentView: View {
                                     .frame(minWidth: 30, minHeight: 30).background(from == i ? .yellow : .white, in: Circle())
                             }
                         }
-                    PlacedCellView(cell: p) { image }
+                    PlacedCellView(cell: p, caption: item.caption.onFrame == true ? clearOfMark(item.caption, area: p.frame, canvas: size, mark: style.mark) : nil) { image }
                         .onTapGesture {
                             if let from = swapFrom {
                                 _ = swap(from, i)
@@ -1036,14 +1068,15 @@ struct ContentView: View {
                 }
                 // Captions: tap to edit in the text panel. Their own layer, over the cells, so each is its own accessibility element.
                 ForEach(placed.filter { items.indices.contains($0.item) }, id: \.item) { p in
-                    if let box = captionBox(clearOfMark(items[p.item].caption, area: p.photo, canvas: size, mark: style.mark), size: p.photo.size) {
-                        let id = items[p.item].id, c = CGPoint(x: p.photo.minX + box.midX - p.frame.midX, y: p.photo.minY + box.midY - p.frame.midY)
+                    let area = p.captionArea(items[p.item].caption)
+                    if let box = captionBox(clearOfMark(items[p.item].caption, area: area, canvas: size, mark: style.mark), size: area.size) {
+                        let id = items[p.item].id, c = CGPoint(x: area.minX + box.midX - p.frame.midX, y: area.minY + box.midY - p.frame.midY)
                         Color.clear.contentShape(Rectangle())
                             .frame(width: box.width, height: box.height)
                             .rotationEffect(.radians(p.rotation))
                             .position(x: p.frame.midX + c.x * cos(p.rotation) - c.y * sin(p.rotation), y: p.frame.midY + c.x * sin(p.rotation) + c.y * cos(p.rotation))
                             .onTapGesture { selectedOverlay = nil; editingText = .caption(id) }
-                            .gesture(captionDrag(id, box: box, cell: p.photo.size), including: adjustOn ? .all : .subviews)
+                            .gesture(captionDrag(id, box: box, cell: area.size), including: adjustOn ? .all : .subviews)
                             .allowsHitTesting(swapFrom == nil)
                             .accessibilityElement()
                             .accessibilityLabel("Caption: \(items[p.item].caption.text)")
@@ -1176,6 +1209,7 @@ struct ContentView: View {
             designs = DesignHistory()
             designNote = ""
             claudeNote = ""
+            recap = nil
             if let recapPending { applyRecap(recapPending) }
         }
         recapPending = nil
