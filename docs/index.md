@@ -1,0 +1,32 @@
+---
+title: Liveloom — Live Photo collages that move
+---
+
+**Turn your Live Photos, videos and photos into one moving collage, and save it as a real Live Photo.**
+
+Liveloom is a free, open-source app for iPhone and iPad. Pick 2 to 12 moments, choose a grid or a playful template
+(hearts, film strip, scrapbook prints, waves), add captions and stickers, and save the collage as a Live Photo, a
+video or a still photo. No account, no ads, no tracking.
+
+<!-- TODO: replace with the real App Store link and Apple's official badge artwork once the app is live. -->
+[Download on the App Store](#) *(coming soon)*
+
+## Screenshots
+
+<!-- TODO: add screenshots to docs/assets/ after the UI redesign (see appstore/screenshots.md) and list them here. -->
+*Screenshots coming soon.*
+
+## What it does
+
+- 2–12 Live Photos, videos or stills in one collage (up to 30 to choose from with Claude's Keep best)
+- Grid layouts for any count with drag-to-resize dividers, plus Shapes, Scrapbook, Splits and Film templates
+- Swap, replace, remove and add items; crop, trim, filter, rotate and caption each one
+- Text, emoji and drawn stickers with entrance animations
+- Save as a Live Photo, a video or a photo, in HD or 4K, 3 to 30 seconds long
+- Optional design help from Claude, using your own Anthropic API key
+
+## More
+
+- [Support and FAQ](support)
+- [Privacy policy](privacy)
+- [Source code on GitHub](https://github.com/kleash/liveloom) (MIT license)
