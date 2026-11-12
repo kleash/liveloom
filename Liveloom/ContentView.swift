@@ -1,4 +1,5 @@
 import Photos
+import StoreKit
 import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
@@ -66,6 +67,9 @@ struct ContentView: View {
     @State private var haptic = Haptic()
     @AppStorage("seenIntro") private var seenIntro = false
     @State private var showAbout = false
+    @AppStorage("saveCount") private var saveCount = 0 // successful saves, for the rating prompt
+    @AppStorage("reviewAskedVersion") private var reviewAskedVersion = ""
+    @Environment(\.requestReview) private var requestReview
     @State private var replayIntro = false // Show intro, once the About sheet has gone
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -117,7 +121,7 @@ struct ContentView: View {
                         .accessibilityIdentifier("claudeSettingsButton") }
                 }
             }
-            .fullScreenCover(isPresented: Binding(get: { savedAs != nil }, set: { if !$0 { savedAs = nil } }), onDismiss: removeExported) {
+            .fullScreenCover(isPresented: Binding(get: { savedAs != nil }, set: { if !$0 { savedAs = nil } }), onDismiss: { removeExported(); askForReviewSoon() }) {
                 ResultView(kind: savedAs ?? "", files: exported, aspect: aspect.size.width / aspect.size.height, status: status, makeAnother: startOver)
             }
             .sheet(isPresented: Binding(get: { editingOverlay != nil }, set: { if !$0 { editingOverlay = nil } })) {
@@ -300,6 +304,19 @@ struct ContentView: View {
         length = new
         for i in items.indices where items[i].video != nil {
             items[i].setTrimEnd(min(items[i].trimStart + new, items[i].duration), maxSpan: new)
+        }
+    }
+
+    /// Apple's rating prompt, a moment after the result screen closes (never on a tap), once 2 saves are done and at most
+    /// once per version; never during UI tests.
+    private func askForReviewSoon() {
+        let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
+        guard !ProcessInfo.processInfo.arguments.contains("-UITesting"),
+              shouldAskForReview(saves: saveCount, lastVersionAsked: reviewAskedVersion, version: version) else { return }
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            reviewAskedVersion = version
+            requestReview()
         }
     }
 
@@ -1130,6 +1147,7 @@ struct ContentView: View {
                     status = "Saved to Photos"
                 }
             }
+            saveCount += 1
             savedAs = kind // the result screen celebrates, with its own success haptic
         } catch {
             haptic.play(.error)

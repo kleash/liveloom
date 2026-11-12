@@ -153,7 +153,7 @@ final class WalkthroughUITests: XCTestCase {
             for b in ["Allow", "Allow Full Access", "OK"] where alert.buttons[b].exists { alert.buttons[b].firstMatch.tap(); return true }
             return false
         }
-        app.launchArguments += ["-seenIntro", "YES"] // the first-run intro has its own test (TourUITests)
+        app.launchArguments += ["-seenIntro", "YES", "-UITesting"] // the first-run intro has its own test (TourUITests)
         app.launch()
 
         // 1. Empty state

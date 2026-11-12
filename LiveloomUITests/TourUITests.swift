@@ -13,6 +13,7 @@ extension WalkthroughUITests {
             for b in ["Allow", "Allow Full Access", "OK"] where alert.buttons[b].exists { alert.buttons[b].firstMatch.tap(); return true }
             return false
         }
+        app.launchArguments = ["-UITesting"] // no rating prompt
         app.launch()
         if el("onboardingSkip").waitForExistence(timeout: 5) { // first run on this simulator
             shot("onboarding-first-run")
@@ -94,7 +95,7 @@ extension WalkthroughUITests {
 
         // XL text: the toolbar and the Style panel still fit
         app.terminate()
-        app.launchArguments = ["-seenIntro", "YES", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXL"]
+        app.launchArguments = ["-UITesting", "-seenIntro", "YES", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXL"]
         app.launch()
         XCTAssertTrue(el("pickButton").waitForExistence(timeout: 10))
         shot("xl-hero")
