@@ -1,5 +1,5 @@
-// Draws Liveloom's app icon: a diagonal indigo-to-magenta-to-orange gradient, a woven grid of translucent white tiles
-// of unequal sizes, and a concentric-ring "live" mark. 1024 × 1024, opaque (iOS rounds the corners).
+// Draws Liveloom's app icon: a diagonal indigo-to-magenta-to-orange gradient behind one bold mark, a 2 × 2 basket weave
+// of white bands (a loom's over-and-under, read as four collage tiles). 1024 × 1024, opaque (iOS rounds the corners).
 // Usage: swift scripts/make-icon.swift Liveloom/Assets.xcassets/AppIcon.appiconset/AppIcon.png
 import CoreGraphics
 import Foundation
@@ -17,48 +17,53 @@ let size = 1024
 let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
 let cg = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB,
                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+let deviceSpace = cg.ctm
 
-// Background: deep indigo (top left) through magenta to orange (bottom right). y is up.
+// Background: deep indigo (top left) through magenta to orange (bottom right), always in device space. y is up.
 let gradient = CGGradient(colorsSpace: sRGB, colors: [color(34, 20, 112), color(190, 30, 140), color(255, 128, 40)] as CFArray,
                           locations: [0, 0.5, 1])!
-cg.drawLinearGradient(gradient, start: CGPoint(x: 0, y: 1024), end: CGPoint(x: 1024, y: 0), options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
-
-// Tiles: two columns whose split differs in each row, so the gaps interlock like a weave.
-let margin: CGFloat = 150, gap: CGFloat = 34, side = 1024 - 2 * margin
-let rowSplit: CGFloat = 0.56 // top row's share of the height
-let topSplit: CGFloat = 0.38, bottomSplit: CGFloat = 0.62 // left tile's share of each row's width
-let topH = (side - gap) * rowSplit, bottomH = side - gap - topH
-let topY = margin + bottomH + gap
-func tile(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) -> CGRect { CGRect(x: x, y: y, width: w, height: h) }
-let topLeftW = (side - gap) * topSplit, bottomLeftW = (side - gap) * bottomSplit
-let tiles = [
-    tile(margin, topY, topLeftW, topH),
-    tile(margin + topLeftW + gap, topY, side - gap - topLeftW, topH),
-    tile(margin, margin, bottomLeftW, bottomH),
-    tile(margin + bottomLeftW + gap, margin, side - gap - bottomLeftW, bottomH),
-]
-let alphas: [CGFloat] = [0.92, 0.62, 0.70, 0.88]
-for (rect, alpha) in zip(tiles, alphas) {
+func background() {
     cg.saveGState()
-    cg.setShadow(offset: CGSize(width: 0, height: -10), blur: 28, color: color(30, 0, 50, 0.30))
-    cg.addPath(CGPath(roundedRect: rect, cornerWidth: 56, cornerHeight: 56, transform: nil))
-    cg.setFillColor(color(255, 255, 255, alpha))
+    cg.concatenate(cg.ctm.inverted())
+    cg.concatenate(deviceSpace)
+    cg.drawLinearGradient(gradient, start: CGPoint(x: 0, y: 1024), end: CGPoint(x: 1024, y: 0),
+                          options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+    cg.restoreGState()
+}
+background()
+
+// The mark: two horizontal and two vertical bands, each ending just past the band it passes under.
+// Kept axis-aligned on whole pixels: a tilt leaves hairlines where the over-and-under clips meet.
+cg.translateBy(x: 512, y: 512)
+let width: CGFloat = 220, pitch: CGFloat = 286, overhang: CGFloat = 74, gap: CGFloat = 24, corner: CGFloat = 54
+let length = pitch + width + 2 * overhang
+let offsets = [-pitch / 2, pitch / 2] // band centres from the middle
+let horizontal = offsets.map { CGRect(x: -length / 2, y: $0 - width / 2, width: length, height: width) }
+let vertical = offsets.map { CGRect(x: $0 - width / 2, y: -length / 2, width: width, height: length) }
+let over = color(255, 255, 255), under = color(255, 222, 238) // under: a warm white, so the weave reads at 60 px
+
+// A band with a gap of background around it, so the band it crosses looks cut where it passes underneath.
+func band(_ rect: CGRect, _ fill: CGColor, within clip: CGRect? = nil) {
+    cg.saveGState()
+    if let clip { cg.clip(to: clip) }
+    cg.saveGState()
+    cg.addPath(CGPath(roundedRect: rect.insetBy(dx: -gap, dy: -gap), cornerWidth: corner + gap, cornerHeight: corner + gap, transform: nil))
+    cg.addPath(CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil))
+    cg.clip(using: .evenOdd) // only the ring: repainting under the band itself would leave hairlines at the clip's edges
+    background()
+    cg.restoreGState()
+    cg.addPath(CGPath(roundedRect: rect, cornerWidth: corner, cornerHeight: corner, transform: nil))
+    cg.setFillColor(fill)
     cg.fillPath()
     cg.restoreGState()
 }
 
-// The "live" mark on the large top-right tile: a solid dot inside two rings.
-let mark = tiles[1]
-let centre = CGPoint(x: mark.midX, y: mark.midY)
-let ink = color(176, 30, 120)
-cg.setFillColor(ink)
-cg.fillEllipse(in: CGRect(x: centre.x - 34, y: centre.y - 34, width: 68, height: 68))
-cg.setStrokeColor(ink)
-cg.setLineWidth(20)
-cg.strokeEllipse(in: CGRect(x: centre.x - 76, y: centre.y - 76, width: 152, height: 152))
-cg.setLineWidth(14)
-cg.setLineDash(phase: 0, lengths: [20, 18])
-cg.strokeEllipse(in: CGRect(x: centre.x - 114, y: centre.y - 114, width: 228, height: 228))
+horizontal.forEach { band($0, over) }
+vertical.forEach { band($0, under) }
+// Over-under: at the top-left and bottom-right crossings the horizontal band goes back on top (y is up).
+for (h, v) in [(horizontal[1], vertical[0]), (horizontal[0], vertical[1])] {
+    band(h, over, within: CGRect(x: v.minX - gap, y: h.minY - gap, width: v.width + 2 * gap, height: h.height + 2 * gap))
+}
 
 let image = cg.makeImage()!
 guard let dest = CGImageDestinationCreateWithURL(output as CFURL, UTType.png.identifier as CFString, 1, nil) else { exit(1) }

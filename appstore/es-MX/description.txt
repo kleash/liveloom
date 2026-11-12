@@ -1,0 +1,48 @@
+Crea un collage en movimiento con tus Live Photos, videos y fotos, y guárdalo como una Live Photo de verdad.
+Cada celda se reproduce: elige de 2 a 12 momentos, escoge un diseño y Liveloom los entreteje en un solo collage que se mueve.
+Guárdalo como Live Photo, como video o como foto fija. Sin cuenta, sin anuncios y sin rastreo.
+
+¿POR QUÉ UNA LIVE PHOTO?
+Liveloom guarda el collage como una Live Photo auténtica: una foto fija unida a su movimiento, igual que una tomada con la Cámara. Las apps compatibles con Live Photos la reconocen como tal, así que se reproduce cuando la mantienes presionada en Fotos y conserva su movimiento cuando la compartes en apps que aceptan Live Photos. ¿Prefieres un clip? Guárdalo como video. ¿Necesitas una imagen fija? Guarda el fotograma de portada como foto.
+
+DISEÑOS Y PLANTILLAS
+• Cuadrículas pensadas para la cantidad de elementos que elegiste, además de tus propios diseños guardados
+• Arrastra los divisores para cambiar el tamaño de las celdas
+• Formas: círculos, corazones, arcos, panal y formas orgánicas
+• Scrapbook: fotos instantáneas inclinadas y una pila pegada con cinta
+• Divisiones: franjas diagonales, cuadrícula inclinada y ondas
+• Película: tira de película y cabina de fotos
+• Lienzo de historia 9:16, cuadrado 1:1 o vertical 4:5
+• Espaciado, esquinas redondeadas, fondo sólido o degradado, y espacio para un título arriba o abajo
+
+EDITA CADA CELDA
+• Intercambia dos celdas manteniéndolas presionadas, reemplaza una foto, quita o agrega elementos, con Deshacer
+• Mueve y acerca cada foto dentro de su celda
+• Recorta, gira y voltea
+• Filtros, brillo, contraste y saturación
+• Ajusta la duración de videos y Live Photos con una tira de fotogramas y elige el fotograma de portada
+• Leyendas en cuatro tipografías, de cualquier color, con tres estilos y tres tamaños
+
+TEXTO, EMOJI Y STICKERS
+• Agrega texto, emoji y stickers dibujados (corazón, estrella, flecha, globo de diálogo, destello, cinta)
+• Arrástralos, pellízcalos y gíralos donde quieras, o coloca el texto en el encabezado, al centro o al pie
+• Animaciones de entrada: desvanecer, deslizar hacia arriba, pop y máquina de escribir
+
+EXPORTA
+• Live Photo, video o foto fija
+• HD, o 4K con HEVC
+• 3, 5, 10, 15 o 30 segundos; los clips más cortos se repiten en bucle
+• Una vista previa en movimiento muestra el collage tal como se reproducirá
+• Borradores: guarda un collage y retómalo después
+
+OPCIONAL: DISEÑA CON CLAUDE
+Si tienes una clave de la API de Anthropic, Liveloom puede pedirle ayuda a Claude, el modelo de IA de Anthropic:
+• Auto-arrange elige un diseño, el orden y los recortes, y con Keep best escoge las mejores tomas de hasta 30
+• Design with Claude arma un collage completo a partir de una descripción breve, como "cumpleaños, colores pastel, divertido", que puedes refinar o deshacer
+• Suggest te da ideas de leyendas para una foto
+Claude solo responde con ajustes; Liveloom arma el collage con sus propios controles, así que todo sigue siendo editable. Estas funciones usan tu propia clave, que se guarda en el llavero de tu dispositivo, y el uso se cobra a tu cuenta de Anthropic. Liveloom funciona por completo sin ellas.
+
+PRIVACIDAD
+Tus fotos se procesan en tu dispositivo. Liveloom no tiene cuenta, analíticas ni rastreo, y el desarrollador no recopila ningún dato. Solo pide permiso para agregar a tu fototeca los collages que guardas. Lo único que llega a salir de tu dispositivo es una solicitud a Claude que tú mismo inicias: cuando tocas Auto-arrange, Generate, Refine o Suggest, se envían a Anthropic, con tu clave, vistas previas pequeñas (de 512 px como máximo) de las fotos seleccionadas y el texto que escribiste. Nunca archivos originales, ni ubicación ni otros metadatos.
+
+Liveloom es de código abierto con licencia MIT.

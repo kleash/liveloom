@@ -1,0 +1,48 @@
+Make one moving collage from your Live Photos, videos and photos, and save it as a real Live Photo.
+Every cell plays: pick 2 to 12 moments, choose a layout, and Liveloom weaves them into a single collage that moves.
+Save it as a Live Photo, a video or a still photo. No account, no ads, no tracking.
+
+WHY A LIVE PHOTO
+Liveloom saves the collage as a genuine Live Photo: a still photo paired with its motion, just like one from the Camera. Apps that support Live Photos treat it as one, so it plays when you press it in Photos and keeps its motion when you share it to apps that accept Live Photos. Prefer a clip? Save it as a video instead. Need a still? Save the cover frame as a photo.
+
+LAYOUTS AND TEMPLATES
+• Grid layouts made for the number of items you picked, plus your own saved layouts
+• Drag the dividers to resize cells
+• Shapes: circles, hearts, arches, honeycomb and blobs
+• Scrapbook: tilted instant-photo prints and a taped stack
+• Splits: diagonal bands, a slanted grid and waves
+• Film: film strip and photo booth
+• Story 9:16, square 1:1 or portrait 4:5 canvas
+• Spacing, rounded corners, solid or gradient background, and title space at the top or bottom
+
+EDIT EVERY CELL
+• Swap two cells with a long-press, replace a photo, remove or add items, with Undo
+• Pan and zoom each photo in its cell
+• Crop, rotate, flip
+• Filters, brightness, contrast and saturation
+• Trim videos and Live Photos with a filmstrip and pick the cover frame
+• Captions in four fonts, any color, three looks and three sizes
+
+TEXT, EMOJI AND STICKERS
+• Add text, emoji and drawn stickers (heart, star, arrow, speech bubble, sparkle, tape)
+• Drag, pinch and twist them anywhere, or snap text to the header, middle or footer
+• Entrance animations: fade, slide up, pop and typewriter
+
+EXPORT
+• Live Photo, video or still photo
+• HD, or 4K with HEVC
+• 3, 5, 10, 15 or 30 seconds; shorter clips loop
+• A moving preview shows the collage as it will play
+• Drafts: save a collage and come back to it later
+
+OPTIONAL: DESIGN WITH CLAUDE
+If you have an Anthropic API key, Liveloom can ask Claude, Anthropic's AI model, for help:
+• Auto-arrange picks a layout, the order and the crops, and with Keep best chooses the strongest shots from up to 30
+• Design with Claude builds a whole collage from a short brief like "birthday, pastel, playful", which you can refine or undo
+• Suggest offers caption ideas for a photo
+Claude only answers with settings; Liveloom builds the collage with its own controls, so everything stays editable. These features use your own key, which is stored in your device's Keychain, and usage is billed to your Anthropic account. Liveloom works fully without them.
+
+PRIVACY
+Your photos are processed on your device. Liveloom has no account, no analytics and no tracking, and the developer collects no data. It asks only for permission to add the collages you save to your photo library. The only thing that ever leaves your device is a Claude request you start yourself: when you tap Auto-arrange, Generate, Refine or Suggest, small previews (at most 512 px) of the selected photos and the text you typed are sent to Anthropic with your key. No original files, no location or other metadata.
+
+Liveloom is open source under the MIT license.

@@ -1,0 +1,6 @@
+# App Store Connect URL fields (GitHub Pages from /docs on main; enable Settings > Pages > Deploy from branch: main, /docs)
+Marketing URL:       https://kleash.github.io/liveloom/
+Support URL:         https://kleash.github.io/liveloom/support
+Privacy Policy URL:  https://kleash.github.io/liveloom/privacy
+Marketing URL (optional alternative): https://kleash.github.io/liveloom/how-to-make-a-live-photo-collage
+Source code:         https://github.com/kleash/liveloom
