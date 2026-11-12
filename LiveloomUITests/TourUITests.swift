@@ -21,6 +21,7 @@ extension WalkthroughUITests {
         }
         XCTAssertTrue(el("pickButton").waitForExistence(timeout: 10))
         shot("empty-hero")
+        XCTAssertTrue(el("recapButton").exists, "the Recap preset is missing from the hero")
 
         // About, then Show intro: three cards, swiped, then Start
         el("aboutButton").tap()
@@ -92,6 +93,19 @@ extension WalkthroughUITests {
         el("resultAnother").tap()
         XCTAssertTrue(el("cell-0").waitForNonExistence(timeout: 5), "Make another kept the collage")
         XCTAssertEqual(el("pickButton").label, "Choose Photos")
+
+        // The Recap preset: 12 picks become a 3×4 grid with month captions and the year
+        el("recapButton").tap()
+        guard photos.firstMatch.waitForExistence(timeout: 60) else { return XCTFail("recap picker didn't open") }
+        for i in 0..<12 { photos.element(boundBy: i).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        guard confirm.waitForExistence(timeout: 5) else { return XCTFail("picker confirm not found") }
+        confirm.tap()
+        XCTAssertTrue(el("cell-11").waitForExistence(timeout: 120), "12 cells did not appear")
+        XCTAssertEqual(el("caption-0").label, "Caption: Jan")
+        XCTAssertEqual(el("caption-11").label, "Caption: Dec")
+        XCTAssertTrue(el("overlay-0").exists, "the year title is missing")
+        sleep(1)
+        shot("recap")
 
         // XL text: the toolbar and the Style panel still fit
         app.terminate()

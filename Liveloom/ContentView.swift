@@ -70,6 +70,8 @@ struct ContentView: View {
     @AppStorage("saveCount") private var saveCount = 0 // successful saves, for the rating prompt
     @AppStorage("reviewAskedVersion") private var reviewAskedVersion = ""
     @Environment(\.requestReview) private var requestReview
+    @State private var recapPicking = false // the picker opened by the Recap preset
+    @State private var recapPending = false // the next full load becomes the recap
     @State private var replayIntro = false // Show intro, once the About sheet has gone
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -425,6 +427,16 @@ struct ContentView: View {
                         .loomProminent()
                         .buttonBorderShape(.capsule)
                     }
+                    Button { recapPending = true; recapPicking = true } label: {
+                        Label("\(String(Recap.year())) Recap", systemImage: "calendar")
+                    }
+                    .loomButton()
+                    .buttonBorderShape(.capsule)
+                    .accessibilityHint("Pick 12 photos, one for each month in order; they get month captions and the year as a title.")
+                    .accessibilityIdentifier("recapButton")
+                    .photosPicker(isPresented: $recapPicking, selection: $selection, maxSelectionCount: 12, selectionBehavior: .ordered,
+                                  matching: .any(of: [.images, .videos, .livePhotos]), photoLibrary: .shared())
+                    .onChange(of: recapPicking) { if !recapPicking && selection.isEmpty { recapPending = false } } // cancelled
                     if status != Self.prompt {
                         Text(status).font(.callout).multilineTextAlignment(.center).foregroundStyle(.secondary).accessibilityIdentifier("statusLabel")
                     }
@@ -715,6 +727,18 @@ struct ContentView: View {
             .lineLimit(1)
             .minimumScaleFactor(0.8)
         }
+    }
+
+    /// The Recap preset on freshly loaded items: the 3×4 grid for 12 (else the usual template), months in pick order,
+    /// and the year in a header band.
+    private func applyRecap() {
+        if items.count == 12 { layout = Recap.layout }
+        free = nil
+        category = .grid
+        for (i, caption) in Recap.captions(count: items.count).enumerated() { items[i].caption = caption }
+        style.titleSpace = .header
+        overlays = [Recap.title(year: Recap.year(), titleSpaceSize: style.titleSpaceSize)]
+        selectedOverlay = nil
     }
 
     /// Make another: a fresh start (the collage is saved in Photos). Look and export settings stay.
@@ -1089,7 +1113,9 @@ struct ContentView: View {
             designs = DesignHistory()
             designNote = ""
             claudeNote = ""
+            if recapPending { applyRecap() }
         }
+        recapPending = false
         loadedSelection = picks
         haptic.play(.impact(weight: .light))
         let stillIDs = Set(toLoad.indices.filter { toLoad[$0].supportedContentTypes.contains { $0.conforms(to: .livePhoto) } && !loaded[$0].isLivePhoto }.map { loaded[$0].id })
