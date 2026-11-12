@@ -12,10 +12,10 @@ struct ResultView: View {
     let aspect: CGFloat // canvas width / height
     let status: String
     var makeAnother: () -> Void = {}
-    /// What next, for a Live Photo: the wording lives here only.
+    /// What next, for a Live Photo: the wording lives here only (no app names until sharing is tested in each).
     static let liveTips: [(symbol: String, text: String)] = [
-        ("play.square.stack", "Post it moving: in apps that support Live Photos, pick it from your gallery for your Story and choose the looping effect."),
-        ("message.fill", "Send it to the people in it — Messages keeps it Live."),
+        ("play.square.stack", "Post it moving — in apps that support Live Photos, pick it from your gallery and choose the looping effect."),
+        ("paperplane.fill", "Send it to the people in it."),
     ]
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion

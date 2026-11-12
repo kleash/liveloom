@@ -69,7 +69,7 @@ extension WalkthroughUITests {
         let mark = el("markToggle")
         reveal(mark)
         XCTAssertEqual(mark.value as? String, "0", "the mark must be off by default")
-        mark.switches.firstMatch.exists ? mark.switches.firstMatch.tap() : mark.tap()
+        mark.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap() // the switch, at the row's right end
         XCTAssertEqual(mark.value as? String, "1", "the mark didn't turn on")
         shot("mark-on")
 
