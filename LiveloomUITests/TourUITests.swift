@@ -65,6 +65,13 @@ extension WalkthroughUITests {
         el("freeTemplate-hearts").tap()
         sleep(1)
         shot("hearts")
+        openTab("style")
+        let mark = el("markToggle")
+        reveal(mark)
+        XCTAssertEqual(mark.value as? String, "0", "the mark must be off by default")
+        mark.switches.firstMatch.exists ? mark.switches.firstMatch.tap() : mark.tap()
+        XCTAssertEqual(mark.value as? String, "1", "the mark didn't turn on")
+        shot("mark-on")
 
         // Create: the result springs in with confetti
         el("createButton").tap()

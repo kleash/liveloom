@@ -20,6 +20,7 @@ struct CollageStyle {
     var background: CGColor = UIColor.black.cgColor
     var titleSpace = TitleSpace.none // a free template carries its own (it is generated inside it)
     var titleSpaceSize = TitleSpace.defaultSize // each band's height, a fraction of the canvas height
+    var mark = false // the optional "liveloom" wordmark in the bottom-right corner; off unless the user turns it on
     func gap(_ canvasWidth: CGFloat) -> CGFloat { spacing * canvasWidth / 390 }
     func radius(_ canvasWidth: CGFloat) -> CGFloat { cornerRadius * canvasWidth / 390 }
 }
@@ -263,6 +264,7 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
                            progress: @escaping (Double, String) -> Void) async throws -> (photo: URL, video: URL?) {
     let placed = placedCells(layout, in: canvas, style: style) // the same description the preview draws
     precondition(items.count == placed.count)
+    let overlays = overlays + (style.mark ? [liveloomMark(canvas: canvas)] : []) // over everything, drawn like any text
     let id = UUID().uuidString
     let videoURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(id).mov")
     let photoURL = FileManager.default.temporaryDirectory.appendingPathComponent("\(id).jpg")
@@ -639,4 +641,12 @@ private func saveToPhotos(_ resources: [(PHAssetResourceType, URL)]) async throw
     }
     guard let localID else { throw CollageError("Photos didn't create the asset.") }
     return localID
+}
+
+/// The optional "made with" mark: "liveloom" in the rounded font, light grey with the bare-text halo, about 2.5% of the
+/// canvas height, inset from the bottom-right corner. Drawn as a text overlay so the preview and every export match.
+func liveloomMark(canvas: CGSize) -> Overlay {
+    let h = 0.025, size = h * canvas.height / canvas.width, width = size * 4.4 // font size and text width, in canvas widths
+    return Overlay(kind: .text, text: "liveloom", font: .rounded, color: "#D9D9D9",
+                   center: CGPoint(x: 1 - 0.035 - width / 2, y: 1 - 0.025 - h / 2), size: size)
 }

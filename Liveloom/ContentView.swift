@@ -596,6 +596,10 @@ struct ContentView: View {
             .accessibilityIdentifier("aspectPicker")
         case .style:
             styleControls
+            Toggle("Liveloom mark", isOn: $style.mark)
+                .font(.callout)
+                .accessibilityHint("Adds a small liveloom wordmark in the bottom-right corner of the collage.")
+                .accessibilityIdentifier("markToggle")
             PanelLabel("Quality")
             Picker("Quality", selection: $quality) {
                 ForEach(ExportQuality.allCases, id: \.self) { Text($0.rawValue) }
@@ -993,6 +997,11 @@ struct ContentView: View {
                             .accessibilityAddTraits(.isButton)
                             .accessibilityIdentifier("caption-\(p.item)")
                     }
+                }
+                if style.mark { // as the exports draw it; not editable
+                    OverlayLayer(overlays: .constant([liveloomMark(canvas: aspect.size)]), selected: .constant(nil), size: size) { _ in }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
                 }
                 OverlayLayer(overlays: $overlays, selected: $selectedOverlay, size: size, playStart: overlayPlay) { edit($0) }
                     .task(id: overlayPlay) { // back to the finished state once every entrance is done
