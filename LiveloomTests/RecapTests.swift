@@ -267,6 +267,19 @@ final class RecapTests: XCTestCase {
         XCTAssertEqual(asset.pixelHeight, 1080)
     }
 
+    /// A swapped calendar page keeps its month's number: it follows the month caption, not the cell.
+    func testCalendarNumberFollowsTheMonthCaption() {
+        let march = Recap.Design.tearOff.caption(2)
+        XCTAssertEqual(calendarMonth(cell: 0, caption: march), 2)
+        XCTAssertEqual(calendarMonth(cell: 5, caption: Caption(text: "jan")), 0)
+        XCTAssertEqual(calendarMonth(cell: 4, caption: Caption(text: "Beach day")), 4) // no month named: its place
+        XCTAssertEqual(calendarMonth(cell: 7, caption: nil), 7)
+        let size = CGSize(width: 200, height: 260)
+        let swapped = decorationImage(.calendar, size: size, over: false, scale: 1, index: calendarMonth(cell: 0, caption: march))
+        let inPlace = decorationImage(.calendar, size: size, over: false, scale: 1, index: 2)
+        XCTAssertEqual(swapped.flatMap { $0.dataProvider?.data as Data? }, inPlace.flatMap { $0.dataProvider?.data as Data? })
+    }
+
     func testYearIsLastYearOnlyInJanuary() {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: "UTC")!

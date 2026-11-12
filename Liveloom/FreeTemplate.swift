@@ -541,9 +541,16 @@ func sprocketHoles(_ size: CGSize) -> [CGRect] {
 /// The tear-off calendar's header bands, January to December.
 let calendarColors = ["#E8505B", "#F08A4B", "#E9A825", "#7CB342", "#2EB67D", "#1FA6A6", "#2D9CDB", "#4C6EF5", "#7B5CD6", "#B05CC8", "#E05297", "#C94040"]
 
+/// The month (0 is January) a calendar page in cell `cell` shows: its caption's month, so a page keeps its number and colour
+/// when swapped; the cell's place when the caption names no month.
+func calendarMonth(cell: Int, caption: Caption?) -> Int {
+    let text = caption?.text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return Recap.months.firstIndex { $0.lowercased() == text } ?? cell
+}
+
 /// The decoration of a frame of `size` drawn under the picture (shadow and frame) or over it (tape), `scale` pixels per
 /// unit, covering the frame plus decorationMargin on every side; nil when there is nothing to draw. `index` is the
-/// cell's: a calendar page shows it as its number and colour.
+/// page's month (see calendarMonth): a calendar page shows it as its number and colour.
 func decorationImage(_ d: FreeTemplate.Decoration, size: CGSize, over: Bool, scale: CGFloat, index: Int = 0) -> CGImage? {
     guard d != .none, !over || d == .tape, size.width >= 1, size.height >= 1 else { return nil }
     let m = decorationMargin(size), s = min(size.width, size.height)

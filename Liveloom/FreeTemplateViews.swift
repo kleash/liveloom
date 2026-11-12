@@ -12,12 +12,12 @@ struct PlacedCellView<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
-        let f = cell.frame, m = decorationMargin(f.size)
+        let f = cell.frame, m = decorationMargin(f.size), month = calendarMonth(cell: cell.item, caption: caption)
         Color.clear
             .frame(width: f.width, height: f.height)
-            .background(alignment: .topLeading) { DecorationView(decoration: cell.decoration, size: f.size, over: false, index: cell.item).offset(x: -m, y: -m) }
+            .background(alignment: .topLeading) { DecorationView(decoration: cell.decoration, size: f.size, over: false, index: month).offset(x: -m, y: -m) }
             .overlay(alignment: .topLeading) { content.offset(x: cell.photo.minX - f.minX, y: cell.photo.minY - f.minY) }
-            .overlay(alignment: .topLeading) { DecorationView(decoration: cell.decoration, size: f.size, over: true, index: cell.item).offset(x: -m, y: -m) }
+            .overlay(alignment: .topLeading) { DecorationView(decoration: cell.decoration, size: f.size, over: true, index: month).offset(x: -m, y: -m) }
             .overlay { if let caption { CaptionOverlay(caption: caption, size: f.size, reveal: pose.reveal) } }
             .contentShape(CellMask(path: cell.decoration == .none ? cell.mask : nil, origin: f.origin))
             .rotationEffect(.radians(cell.rotation))

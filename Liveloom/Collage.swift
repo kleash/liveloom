@@ -336,7 +336,7 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
     let looks = placed.map { p in
         let m = decorationMargin(p.frame.size), at = ci(p.frame).insetBy(dx: -m, dy: -m).origin
         let decoration = { (over: Bool) in
-            decorationImage(p.decoration, size: p.frame.size, over: over, scale: 1, index: p.item).map { CIImage(cgImage: $0).transformed(by: CGAffineTransform(translationX: at.x, y: at.y)) }
+            decorationImage(p.decoration, size: p.frame.size, over: over, scale: 1, index: calendarMonth(cell: p.item, caption: items[p.item].caption)).map { CIImage(cgImage: $0).transformed(by: CGAffineTransform(translationX: at.x, y: at.y)) }
         }
         let mask = p.mask.flatMap { path in
             let r = path.boundingBoxOfPath.integral
