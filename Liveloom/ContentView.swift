@@ -64,6 +64,9 @@ struct ContentView: View {
     @State private var designNote = "" // Claude's explanation of the design on screen
     @State private var designs = DesignHistory<(state: DesignState, selection: [PhotosPickerItem], note: String)>()
     @State private var haptic = Haptic()
+    @AppStorage("seenIntro") private var seenIntro = false
+    @State private var showAbout = false
+    @State private var replayIntro = false // Show intro, once the About sheet has gone
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -107,8 +110,12 @@ struct ContentView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) { Text("Liveloom").loomTitle(.title2).accessibilityAddTraits(.isHeader) }
-                ToolbarItem { Button { showClaudeSettings = true } label: { Label("Claude", systemImage: "sparkles") }
-                    .accessibilityIdentifier("claudeSettingsButton") }
+                ToolbarItem(placement: .topBarLeading) { Button { showAbout = true } label: { Label("About", systemImage: "info.circle") }
+                    .accessibilityIdentifier("aboutButton") }
+                if hasKey { // without a key Claude stays out of sight; About is the way in
+                    ToolbarItem { Button { showClaudeSettings = true } label: { Label("Claude", systemImage: "sparkles") }
+                        .accessibilityIdentifier("claudeSettingsButton") }
+                }
             }
             .fullScreenCover(isPresented: Binding(get: { savedAs != nil }, set: { if !$0 { savedAs = nil } }), onDismiss: removeExported) {
                 ResultView(kind: savedAs ?? "", files: exported, aspect: aspect.size.width / aspect.size.height, status: status, makeAnother: startOver)
@@ -129,8 +136,15 @@ struct ContentView: View {
                             refine: { showDesign = false; Task { await design(refine: true) } },
                             undo: undoDesign)
             }
+            .sheet(isPresented: $showAbout, onDismiss: {
+                hasKey = APIKeyStore.load() != nil // a key may have been added from About
+                if replayIntro { replayIntro = false; seenIntro = false }
+            }) {
+                AboutView { replayIntro = true }
+            }
             .sheet(isPresented: $showDrafts) { DraftsSheet { draft in Task { await open(draft) } } }
             .sheet(isPresented: $showClaudeSettings, onDismiss: { hasKey = APIKeyStore.load() != nil }) { ClaudeSettings() }
+            .onChange(of: hasKey) { if !hasKey, tab == .magic { tab = nil } }
             .sheet(isPresented: $showCreator) {
                 TemplateCreator(draft: layout ?? Layout(bandsAreRows: true, bands: [.init(weight: 1, cells: [1, 1])]),
                                 aspect: aspect.size.width / aspect.size.height) { new in
@@ -141,6 +155,7 @@ struct ContentView: View {
                 }
             }
         }
+        .fullScreenCover(isPresented: Binding(get: { !seenIntro }, set: { if !$0 { seenIntro = true } })) { Onboarding { seenIntro = true } }
         .sensoryFeedback(trigger: haptic) { _, new in new.kind }
         .task(id: selection) { await load(selection) }
         .task(id: items.map(\.id)) { await makeProxies() }
@@ -404,7 +419,7 @@ struct ContentView: View {
                     Text(hasKey ? "Tap Auto-arrange to keep the best \(keep) of \(items.count)." : "Select up to 12 — or, optionally, add a Claude key to pick the best automatically.")
                         .font(.headline)
                         .multilineTextAlignment(.center)
-                    magicControls.padding().loomGlass()
+                    if hasKey { magicControls.padding().loomGlass() }
                 }
                 if !items.isEmpty || !loading.isEmpty {
                     photosPicker {
@@ -595,7 +610,7 @@ struct ContentView: View {
     /// The tabs, then Create (a Live Photo) and More (video, photo, draft), always in reach.
     private var mainToolbar: some View {
         HStack(spacing: 4) {
-            ForEach(EditorTab.allCases, id: \.self) { t in
+            ForEach(EditorTab.allCases.filter { hasKey || $0 != .magic }, id: \.self) { t in
                 TabButton(tab: t, selected: tab == t) { withAnimation(cellSpring) { tab = tab == t ? nil : t } }
             }
             Button { exportTask = Task { await export(as: "Live Photo") } } label: {
@@ -631,28 +646,23 @@ struct ContentView: View {
         .dynamicTypeSize(...DynamicTypeSize.xxLarge) // a tab bar's labels stop growing, as the system's do
     }
 
-    /// Claude, all optional: Design (with its brief), Auto-arrange with an instruction and Keep best, and the way to caption
-    /// ideas. Without a key each is dimmed with why beside it and a shortcut to the key sheet.
+    /// Claude's optional extras (only shown with a key): Design (with its brief), Auto-arrange with an instruction and
+    /// Keep best, and the way to caption ideas.
     private var magicControls: some View {
-        let off = !hasKey || items.count < 2 || arranging || !loading.isEmpty
-        let needsKey = "Needs a Claude API key, which is optional."
+        let off = items.count < 2 || arranging || !loading.isEmpty
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Text("Claude extras").font(.headline)
                 Spacer(minLength: 4)
                 OptionalTag()
             }
-            Text("Everything in Liveloom works without this. These extras use Claude, an AI by Anthropic, if you add your own key.")
-                .font(.caption).foregroundStyle(.secondary)
-                .accessibilityIdentifier("claudeOptionalNote")
             Button { showDesign = true } label: {
                 Label("Design with Claude", systemImage: "wand.and.stars").font(.headline).frame(maxWidth: .infinity)
             }
             .loomProminent(.loomIndigo)
             .disabled(off)
-            .accessibilityHint(hasKey ? "Claude designs the layout, looks, captions, title and stickers." : needsKey)
+            .accessibilityHint("Claude designs the layout, looks, captions, title and stickers.")
             .accessibilityIdentifier("designButton")
-            if !hasKey { NeedsKeyNote { showClaudeSettings = true } }
             TextField("Optional instruction, e.g. make the beach video the biggest", text: $instruction)
                 .textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("autoArrangePrompt")
@@ -671,7 +681,7 @@ struct ContentView: View {
                 Button { Task { await autoArrange() } } label: { Label("Auto-arrange", systemImage: "sparkles") }
                     .loomButton()
                     .disabled(off)
-                    .accessibilityHint(hasKey ? "Claude picks the layout, order and crops." : needsKey)
+                    .accessibilityHint("Claude picks the layout, order and crops.")
                     .accessibilityIdentifier("autoArrangeButton")
                 if arranging { ProgressView().accessibilityLabel("Waiting for Claude") }
                 Spacer(minLength: 0)
@@ -679,13 +689,12 @@ struct ContentView: View {
                     Button("Caption ideas", systemImage: "text.bubble") { editing = 0 }
                         .loomButton()
                         .disabled(off)
-                        .accessibilityHint(hasKey ? "Opens the first photo's editor, where Suggest writes caption ideas." : needsKey)
+                        .accessibilityHint("Opens the first photo's editor, where Suggest writes caption ideas.")
                         .accessibilityIdentifier("captionIdeasButton")
                 }
             }
             .lineLimit(1)
             .minimumScaleFactor(0.8)
-            if !hasKey { NeedsKeyNote { showClaudeSettings = true } }
         }
     }
 
@@ -1220,31 +1229,15 @@ struct ClaudeSettings: View {
                 } footer: {
                     Text("Optional: Liveloom works fully without a key. When you tap Auto-arrange, Design with Claude or Suggest, small previews of the selected photos, the text you typed and, for Refine, the current design are sent to Anthropic using your API key. Usage is billed to your Anthropic account.")
                 }
+                Section {
+                    Link("Privacy policy", destination: URL(string: "https://kleash.github.io/liveloom/privacy")!)
+                        .accessibilityIdentifier("claudePrivacyLink")
+                }
                 if !message.isEmpty { Text(message) }
             }
             .navigationTitle("Claude")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
-        }
-    }
-}
-
-/// Why a Claude control is dimmed, beside it, with a shortcut to the key sheet. Claude is optional; the app is complete without it.
-struct NeedsKeyNote: View {
-    let addKey: () -> Void
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Label("Needs a Claude API key — optional. Add one under Claude (the sparkles button).", systemImage: "info.circle")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-            Button("Add key", action: addKey)
-                .font(.caption.weight(.semibold))
-                .loomButton()
-                .buttonBorderShape(.capsule)
-                .accessibilityHint("Opens the Claude key settings.")
-                .accessibilityIdentifier("claudeAddKeyButton")
         }
     }
 }

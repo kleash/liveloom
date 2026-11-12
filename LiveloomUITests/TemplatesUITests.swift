@@ -10,6 +10,7 @@ extension WalkthroughUITests {
             for b in ["Allow", "Allow Full Access", "OK"] where alert.buttons[b].exists { alert.buttons[b].firstMatch.tap(); return true }
             return false
         }
+        app.launchArguments += ["-seenIntro", "YES"] // the first-run intro has its own test (TourUITests)
         app.launch()
         XCTAssertTrue(el("pickButton").waitForExistence(timeout: 10))
         el("pickButton").tap()

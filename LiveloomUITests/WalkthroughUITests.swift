@@ -153,6 +153,7 @@ final class WalkthroughUITests: XCTestCase {
             for b in ["Allow", "Allow Full Access", "OK"] where alert.buttons[b].exists { alert.buttons[b].firstMatch.tap(); return true }
             return false
         }
+        app.launchArguments += ["-seenIntro", "YES"] // the first-run intro has its own test (TourUITests)
         app.launch()
 
         // 1. Empty state
@@ -295,8 +296,7 @@ final class WalkthroughUITests: XCTestCase {
             captionField.tap()
             captionField.typeText("Beach day")
             XCTAssertEqual(captionField.value as? String, "Beach day")
-            XCTAssertFalse(el("suggestCaptionButton").isEnabled, "Suggest with Claude should need a saved key")
-            XCTAssertTrue(el("claudeAddKeyButton").exists, "no Add key beside Suggest")
+            XCTAssertFalse(el("suggestCaptionButton").exists, "Suggest with Claude shows without a saved key")
             shot("editor")
             el("captionStyleButton").tap()
             XCTAssertTrue(done.waitForNonExistence(timeout: 5), "Text style didn't close the editor")
@@ -384,25 +384,19 @@ final class WalkthroughUITests: XCTestCase {
         shot("new-template-sheet")
         app.buttons["Cancel"].tap()
         XCTAssertTrue(app.buttons["Cancel"].waitForNonExistence(timeout: 5))
-        el("claudeSettingsButton").tap()
-        XCTAssertTrue(el("apiKeyField").waitForExistence(timeout: 5), "Claude sheet didn't open")
+        // Without a key Claude stays out of sight: no Magic tab, no Claude button; About's row opens the key sheet.
+        XCTAssertFalse(el("tab-magic").exists, "the Magic tab shows without a key")
+        XCTAssertFalse(el("claudeSettingsButton").exists, "the Claude button shows without a key")
+        el("aboutButton").tap()
+        let claudeRow = el("aboutClaudeRow")
+        XCTAssertTrue(claudeRow.waitForExistence(timeout: 5), "About lacks the Claude row")
+        claudeRow.tap()
+        XCTAssertTrue(el("apiKeyField").waitForExistence(timeout: 5), "the Claude row didn't open the key sheet")
         shot("claude-sheet")
         app.navigationBars["Claude"].buttons["Done"].tap()
         XCTAssertTrue(el("apiKeyField").waitForNonExistence(timeout: 5))
-        // Design with Claude needs a saved key; without one it is disabled and the hint says how to get one.
-        openTab("magic")
-        let designButton = el("designButton")
-        reveal(designButton)
-        XCTAssertFalse(designButton.isEnabled, "Design with Claude should need a saved key")
-        // Claude is optional and says so; Add key opens the key sheet.
-        XCTAssertTrue(el("claudeOptionalNote").exists, "the optional note is missing")
-        let addKey = el("claudeAddKeyButton")
-        reveal(addKey)
-        addKey.tap()
-        XCTAssertTrue(el("apiKeyField").waitForExistence(timeout: 5), "Add key didn't open the key sheet")
-        app.navigationBars["Claude"].buttons["Done"].tap()
-        XCTAssertTrue(el("apiKeyField").waitForNonExistence(timeout: 5))
-        shot("design-needs-key")
+        el("aboutDone").tap()
+        XCTAssertTrue(claudeRow.waitForNonExistence(timeout: 5))
 
         // 8b. Remove a cell from its editor (the layout closes the gap), then Undo brings it back
         reveal(cell1)

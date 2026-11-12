@@ -1,0 +1,113 @@
+import XCTest
+
+extension WalkthroughUITests {
+    /// The redesign's tour: the intro (from About's Show intro), the empty-state hero, a 6-item collage with each tab
+    /// open, the result screen while it celebrates, landscape, and the Style panel at XL text. Screenshots go to
+    /// /tmp/liveloom-shots/redesign/.
+    @objc func testTour() throws {
+        continueAfterFailure = true
+        XCUIDevice.shared.orientation = .portrait
+        shotDir = URL(fileURLWithPath: "/tmp/liveloom-shots/redesign")
+        try? FileManager.default.createDirectory(at: shotDir, withIntermediateDirectories: true)
+        addUIInterruptionMonitor(withDescription: "Photos") { alert in
+            for b in ["Allow", "Allow Full Access", "OK"] where alert.buttons[b].exists { alert.buttons[b].firstMatch.tap(); return true }
+            return false
+        }
+        app.launch()
+        if el("onboardingSkip").waitForExistence(timeout: 5) { // first run on this simulator
+            shot("onboarding-first-run")
+            el("onboardingSkip").tap()
+        }
+        XCTAssertTrue(el("pickButton").waitForExistence(timeout: 10))
+        shot("empty-hero")
+
+        // About, then Show intro: three cards, swiped, then Start
+        el("aboutButton").tap()
+        XCTAssertTrue(el("aboutPrivacyLink").waitForExistence(timeout: 5), "About lacks the privacy policy")
+        XCTAssertTrue(el("aboutSupportLink").exists && el("aboutGitHubLink").exists, "About lacks support or GitHub")
+        shot("about")
+        el("aboutShowIntro").tap()
+        let next = el("onboardingNext")
+        XCTAssertTrue(next.waitForExistence(timeout: 5), "Show intro didn't open the intro")
+        sleep(1)
+        shot("onboarding-1")
+        el("onboardingPages").swipeLeft()
+        sleep(2)
+        shot("onboarding-2")
+        el("onboardingPages").swipeLeft()
+        sleep(1)
+        shot("onboarding-3")
+        XCTAssertEqual(next.label, "Start making")
+        next.tap()
+        XCTAssertTrue(next.waitForNonExistence(timeout: 5), "Start making didn't close the intro")
+
+        // A 6-item collage, each tab open
+        el("pickButton").tap()
+        let photos = app.images.matching(identifier: "PXGGridLayout-Info")
+        guard photos.firstMatch.waitForExistence(timeout: 60) else { return XCTFail("picker photos not found") }
+        for i in 0..<6 { photos.element(boundBy: i).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        let confirm = app.buttons.matching(NSPredicate(format: "label IN %@ OR identifier IN %@", ["Done", "Add"], ["Done", "Add"])).firstMatch
+        guard confirm.waitForExistence(timeout: 5) else { return XCTFail("picker confirm not found") }
+        confirm.tap()
+        XCTAssertTrue(el("cell-5").waitForExistence(timeout: 90), "6 cells did not appear")
+        sleep(2)
+        shot("main-6")
+        XCTAssertFalse(el("tab-magic").exists, "Magic needs a Claude key")
+        for tab in ["layout", "style", "text"] {
+            openTab(tab)
+            sleep(1)
+            shot("tab-\(tab)")
+        }
+        openTab("layout")
+        el("templateCategory-Shapes").tap()
+        el("freeTemplate-hearts").tap()
+        sleep(1)
+        shot("hearts")
+
+        // Create: the result springs in with confetti
+        el("createButton").tap()
+        let result = el("resultView")
+        XCTAssertTrue(result.waitForExistence(timeout: 240), "result screen missing")
+        usleep(600_000)
+        shot("result-celebrating")
+        XCTAssertTrue(el("resultShare").exists && el("resultAnother").exists, "Share or Make another missing")
+        el("resultDone").tap()
+        XCTAssertTrue(result.waitForNonExistence(timeout: 5))
+
+        // Landscape
+        XCUIDevice.shared.orientation = .landscapeLeft
+        sleep(2)
+        shot("landscape")
+        openTab("style")
+        sleep(1)
+        shot("landscape-style")
+        assertPrimaryControls()
+        XCUIDevice.shared.orientation = .portrait
+        sleep(2)
+
+        // Make another goes back to the hero
+        el("createButton").tap()
+        XCTAssertTrue(result.waitForExistence(timeout: 240), "result screen missing")
+        el("resultAnother").tap()
+        XCTAssertTrue(el("cell-0").waitForNonExistence(timeout: 5), "Make another kept the collage")
+        XCTAssertEqual(el("pickButton").label, "Choose Photos")
+
+        // XL text: the toolbar and the Style panel still fit
+        app.terminate()
+        app.launchArguments = ["-seenIntro", "YES", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXL"]
+        app.launch()
+        XCTAssertTrue(el("pickButton").waitForExistence(timeout: 10))
+        shot("xl-hero")
+        el("pickButton").tap()
+        guard photos.firstMatch.waitForExistence(timeout: 60) else { return XCTFail("picker photos not found") }
+        for i in 0..<4 { photos.element(boundBy: i).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        guard confirm.waitForExistence(timeout: 5) else { return XCTFail("picker confirm not found") }
+        confirm.tap()
+        XCTAssertTrue(el("cell-3").waitForExistence(timeout: 60), "4 cells did not appear")
+        openTab("style")
+        sleep(1)
+        shot("xl-style")
+        assertPrimaryControls()
+        for id in ["tab-layout", "tab-text", "moreExportsButton"] { assertOnScreen(id) }
+    }
+}

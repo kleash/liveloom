@@ -64,7 +64,6 @@ struct ItemEditor: View {
     @State private var ideaError = ""
     @State private var rendering = false // a look preview is being rendered
     @State private var hasKey = false // read once on appear: the body runs on every slider tick and this is a Keychain read
-    @State private var showKey = false
 
     var body: some View {
         NavigationStack {
@@ -114,7 +113,6 @@ struct ItemEditor: View {
             }
             .padding()
             .onAppear { hasKey = APIKeyStore.load() != nil }
-            .sheet(isPresented: $showKey, onDismiss: { hasKey = APIKeyStore.load() != nil }) { ClaudeSettings() }
             .onDisappear { frameTask?.cancel() } // its binding's index may no longer exist
             // Off the main thread, one at a time, latest wins: a slider drag changes the look ~60 times a second and each
             // render waits for the GPU; a newer change cancels this task while it waits its turn.
@@ -185,15 +183,16 @@ struct ItemEditor: View {
                 TextField("Caption", text: $item.caption.text)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityIdentifier("captionField")
-                Button { Task { await suggest() } } label: { Label("Suggest", systemImage: "sparkles") }
-                    .buttonStyle(.bordered)
-                    .disabled(!hasKey || suggesting)
-                    .accessibilityLabel("Suggest with Claude")
-                    .accessibilityHint(!hasKey ? "Needs a Claude API key, which is optional." : "Optional. Claude suggests three captions.")
-                    .accessibilityIdentifier("suggestCaptionButton")
+                if hasKey { // Claude's optional extra; out of sight without a key
+                    Button { Task { await suggest() } } label: { Label("Suggest", systemImage: "sparkles") }
+                        .buttonStyle(.bordered)
+                        .disabled(suggesting)
+                        .accessibilityLabel("Suggest with Claude")
+                        .accessibilityHint("Claude suggests three captions.")
+                        .accessibilityIdentifier("suggestCaptionButton")
+                }
                 if suggesting { ProgressView().accessibilityLabel("Waiting for Claude") }
             }
-            if !hasKey { NeedsKeyNote { showKey = true } }
             if !ideas.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
