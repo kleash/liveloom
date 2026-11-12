@@ -49,7 +49,15 @@ private func cellPose(_ m: Motion, _ k: Int, of n: Int, frame f: CGRect, t: Doub
         p.opacity = min(1, e * 4)
         p.reveal = progress(t, s + 0.12, 0.25)
         p.zoom = 1 + 0.05 * abs(idle)
-    case .toss, .filmAdvance, .tearOff:
+    case .toss: // tossed onto the table one after another: in from off the canvas, spinning, landing with a little bounce
+        let s = waveStart(k, of: n, dur: 0.45), q = progress(t, s, 0.45), e = easeOutCubic(q), side: CGFloat = k % 2 == 0 ? -1 : 1
+        p.dx = side * (1 - e) * 0.9
+        p.dy = (1 - e) * 0.5
+        p.rotation = side * (1 - e) * 1.4 + 0.035 * idle // then breathes
+        let land = 1 + 0.25 * (1 - e) - 0.05 * bump(progress(t, s + 0.3, 0.15))
+        p.scaleX = land; p.scaleY = land
+        p.opacity = q > 0 ? 1 : 0
+    case .filmAdvance, .tearOff:
         break
     }
     return p
