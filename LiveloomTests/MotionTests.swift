@@ -3,7 +3,7 @@ import XCTest
 @testable import Liveloom
 
 /// The Recap designs whose choreography is done.
-let movingDesigns: [Recap.Design] = [.reveal, .photoDump]
+let movingDesigns: [Recap.Design] = [.reveal, .photoDump, .filmReel]
 
 final class MotionTests: XCTestCase {
     /// A Recap design's cells (unit frames) and overlays for `n` picks on `aspect`.

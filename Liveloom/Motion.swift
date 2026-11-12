@@ -57,7 +57,11 @@ private func cellPose(_ m: Motion, _ k: Int, of n: Int, frame f: CGRect, t: Doub
         let land = 1 + 0.25 * (1 - e) - 0.05 * bump(progress(t, s + 0.3, 0.15))
         p.scaleX = land; p.scaleY = land
         p.opacity = q > 0 ? 1 : 0
-    case .filmAdvance, .tearOff:
+    case .filmAdvance: // the strip runs up into place like film advancing, then each frame flickers on; it drifts slowly after
+        p.dy = (1 - easeOutCubic(progress(t, 0, 0.55))) * 1.05 + 0.006 * idling(t, cover: cover, k: 0)
+        let q = t - waveStart(k, of: n, from: 0.5, dur: 0.25)
+        p.contentOpacity = q < 0 ? 0 : q >= 0.25 ? 1 : [1, 0.15, 0.85, 0.3, 1][min(4, Int(q / 0.05))]
+    case .tearOff:
         break
     }
     return p
@@ -103,7 +107,25 @@ func drawMotionLayer(_ m: Motion?, over: Bool, t: Double, cover: Double, size: C
             cg.fill(CGRect(x: -0.006 * w, y: -0.01 * w, width: 0.012 * w, height: 0.02 * w))
             cg.restoreGState()
         }
-    case .toss, .filmAdvance, .tearOff:
+    case .filmAdvance:
+        if over, t > 0.5, t < 1.15 { // a warm light leak sweeps across as the frames come on
+            let q = progress(t, 0.5, 0.65), x = (-0.6 + 2.2 * q) * w
+            cg.setAlpha(bump(q) * 0.55)
+            let colors = [UIColor(red: 1, green: 0.55, blue: 0.2, alpha: 0), UIColor(red: 1, green: 0.45, blue: 0.25, alpha: 1),
+                          UIColor(red: 1, green: 0.85, blue: 0.5, alpha: 0)].map(\.cgColor) as CFArray
+            let gradient = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: colors, locations: [0, 0.5, 1])!
+            cg.drawLinearGradient(gradient, start: CGPoint(x: x - 0.35 * w, y: 0), end: CGPoint(x: x + 0.35 * w + 0.3 * h, y: 0.6 * h), options: [])
+        }
+        if over, ambientFade(t, cover: cover) > 0 { // grain once settled, a new scatter every frame
+            cg.setAlpha(ambientFade(t, cover: cover) * 0.35)
+            let frame = Int((t * 30).rounded())
+            cg.setFillColor(UIColor.white.cgColor)
+            for j in 0..<220 {
+                let r = (0.8 + 1.6 * seeded(j, frame &* 3 &+ 1)) * w / 1080
+                cg.fillEllipse(in: CGRect(x: seeded(j, frame &* 3 &+ 2) * w, y: seeded(j, frame &* 3 &+ 3) * h, width: r, height: r))
+            }
+        }
+    case .toss, .tearOff:
         break
     }
 }
@@ -112,7 +134,8 @@ func drawMotionLayer(_ m: Motion?, over: Bool, t: Double, cover: Double, size: C
 func hasMotionLayer(_ m: Motion?, over: Bool, t: Double, cover: Double) -> Bool {
     switch m {
     case .reveal: !over && ambientFade(t, cover: cover) > 0
-    case .toss, .filmAdvance, .tearOff, nil: false
+    case .filmAdvance: over && ((t > 0.5 && t < 1.15) || ambientFade(t, cover: cover) > 0)
+    case .toss, .tearOff, nil: false
     }
 }
 
