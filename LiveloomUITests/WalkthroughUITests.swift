@@ -557,9 +557,12 @@ final class WalkthroughUITests: XCTestCase {
         shot("draft-reopened")
         el("draftsButton").tap()
         XCTAssertTrue(draft0.waitForExistence(timeout: 5))
+        let listed = { self.app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'draft-'")).count }
+        let draftsBefore = listed() // other tests may have left drafts of their own
         draft0.swipeLeft()
         app.buttons["Delete"].firstMatch.tap()
-        XCTAssertTrue(draft0.waitForNonExistence(timeout: 5), "swipe didn't delete the draft")
+        wait(for: [expectation(for: NSPredicate { _, _ in listed() == draftsBefore - 1 }, evaluatedWith: nil)], timeout: 5)
+        XCTAssertEqual(listed(), draftsBefore - 1, "swipe didn't delete the draft")
         app.navigationBars["Drafts"].buttons["Done"].tap()
 
         // 9c. The result screen at HD too (the over-stretched result appeared at the Live Photo's pixel size)
