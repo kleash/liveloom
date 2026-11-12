@@ -175,7 +175,7 @@ final class OverlayTests: XCTestCase {
         let reddish = stride(from: 0, to: p.data.count, by: 4).filter { p.data[$0 + 3] > 200 && p.data[$0] > 200 && p.data[$0 + 1] < 60 }.count
         XCTAssertGreaterThan(reddish, 300, "red caption isn't red")
         XCTAssertEqual(plain.hex, "#FFFFFF")
-        XCTAssertEqual(Caption(look: .lightBar).hex, "#000000")
+        XCTAssertEqual(Caption(look: .light).hex, "#000000")
         for font in Overlay.Font.allCases {
             XCTAssertNotEqual(pixels(try XCTUnwrap(captionImage(Caption(text: "Still dancing", position: .middle, font: font), size: size))).data,
                               pixels(try XCTUnwrap(captionImage(plain, size: size))).data, "\(font) draws like the default")
@@ -183,7 +183,7 @@ final class OverlayTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(captionBox(plain, size: size)).midY, 200, accuracy: 1, "middle caption is centred")
 
         // Drafts keep the font and colour; a caption saved before them decodes with neither.
-        let styled = Caption(text: "Love you both", position: .top, size: .large, look: .darkBar, font: .serif, color: "#FFD60A")
+        let styled = Caption(text: "Love you both", position: .top, size: .large, look: .dark, font: .serif, color: "#FFD60A")
         XCTAssertEqual(try JSONDecoder().decode(Caption.self, from: try JSONEncoder().encode(styled)), styled)
         let old = try JSONDecoder().decode(Caption.self, from: Data(#"{"text":"Hi","position":"Top","size":"M","look":"Shadow"}"#.utf8))
         XCTAssertEqual(old, Caption(text: "Hi", position: .top))

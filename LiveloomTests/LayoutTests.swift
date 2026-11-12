@@ -239,7 +239,7 @@ final class LayoutTests: XCTestCase {
         items[1].offset = CGPoint(x: 0.4, y: -0.3)
         items[1].filter = photoEffects[0]
         items[1].brightness = 0.2
-        items[1].caption = Caption(text: "Still dancing", position: .top, look: .darkBar)
+        items[1].caption = Caption(text: "Still dancing", position: .top, look: .dark)
         let new = try stillItem(CIImage(color: .blue).cropped(to: CGRect(x: 0, y: 0, width: 8, height: 12)))
         let out = replacing(items, at: 1, with: new)
         XCTAssertEqual(out.map(\.id), [items[0].id, new.id, items[2].id])

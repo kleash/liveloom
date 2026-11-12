@@ -143,55 +143,38 @@ struct Caption: Codable, Equatable {
         var point: CGPoint { CGPoint(x: 0.5, y: self == .top ? 0 : self == .middle ? 0.5 : 1) }
     }
     enum Size: String, Codable, CaseIterable { case small = "S", medium = "M", large = "L" }
-    enum Look: String, Codable, CaseIterable { case shadow = "Shadow", darkBar = "Dark bar", lightBar = "Light bar" }
     var text = ""
     var position = Position.bottom
     var size = Size.medium
-    var look = Look.shadow
+    var look = Overlay.Background.shadow // the overlay text styles; older drafts' "Shadow", "Dark bar" and "Light bar" decode too
     var font: Overlay.Font? // nil (and older drafts): semibold system text
-    var color: String? // sRGB hex; nil (and older drafts): white, or black on the light bar
+    var color: String? // sRGB hex (the solid box's colour); nil (and older drafts): white, or black on the light box
     var center: CGPoint? // where it was dragged: its centre in the unit cell (top-left origin); nil is `position`'s preset
+    var align: Overlay.Align? // nil (and older drafts) is centred
 
     /// The centre asked for; the bar is then kept inside the cell's padding, so y 0 hugs the top and 1 the bottom.
     var point: CGPoint { center ?? position.point }
 
-    /// The text colour as drawn.
-    var hex: String { color ?? (look == .lightBar ? "#000000" : "#FFFFFF") }
+    /// The text colour as drawn (the box's, for a solid box).
+    var hex: String { color ?? (look == .light ? "#000000" : "#FFFFFF") }
 }
 
-/// Where `caption` lands in a cell of `size` (any unit; everything scales with the cell): the drawn string, its bar
-/// (`box`), the text's inset in the bar and the text's own size. Nil without text or room.
-private func captionLayout(_ caption: Caption, size: CGSize) -> (string: NSAttributedString, box: CGRect, inset: CGFloat, text: CGSize, roomHeight: CGFloat, font: UIFont)? {
+/// Where `caption` lands in a cell of `size` (any unit; everything scales with the cell): its bar (`box`, the text alone
+/// without one) and the draw call (styledText, as overlay text). Nil without text or room.
+private func captionLayout(_ caption: Caption, size: CGSize) -> (box: CGRect, draw: (CGPoint) -> Void)? {
     let text = caption.text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty, size.width >= 8, size.height >= 8 else { return nil }
     let base = min(size.width, size.height), points = base * [Caption.Size.small: 0.08, .medium: 0.11, .large: 0.15][caption.size]!
     let font = caption.font.map { textFont($0, size: points) } ?? UIFont.systemFont(ofSize: points, weight: .semibold)
-    let paragraph = NSMutableParagraphStyle()
-    paragraph.alignment = .center
-    paragraph.lineBreakMode = .byTruncatingTail
-    let ink = Overlay(color: caption.hex)
-    var attributes: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph, .foregroundColor: ink.uiColor]
-    if caption.look == .shadow { // a dark shadow under light text, a light glow round dark text
-        let shadow = NSShadow()
-        shadow.shadowColor = ink.isLight ? UIColor.black.withAlphaComponent(0.75) : UIColor.white.withAlphaComponent(0.9)
-        shadow.shadowBlurRadius = font.pointSize * 0.15
-        shadow.shadowOffset = ink.isLight ? CGSize(width: 0, height: font.pointSize * 0.04) : .zero
-        attributes[.shadow] = shadow
-    }
-    let string = NSAttributedString(string: text, attributes: attributes)
-    let pad = base * 0.06, inset = caption.look == .shadow ? 0 : font.pointSize * 0.35
-    let room = CGSize(width: size.width - 2 * (pad + inset), height: ceil(font.lineHeight * 2) + 1)
-    guard room.width > font.pointSize else { return nil }
-    let measured = string.boundingRect(with: room, options: captionDrawing, context: nil)
-    let textSize = CGSize(width: ceil(min(measured.width, room.width)), height: ceil(min(measured.height, room.height)))
-    let box = CGSize(width: textSize.width + 2 * inset, height: textSize.height + inset)
+    let pad = base * 0.06, width = size.width - 2 * pad
+    guard width - (caption.look.isBox ? 0.7 * points : 0) > points, // room for a word, inside the box's inset
+          let t = styledText(text, font: font, hex: caption.hex, style: caption.look, align: caption.align ?? .center, width: width, lines: 2)
+    else { return nil }
     let p = caption.point
-    let x = min(max(p.x * size.width - box.width / 2, pad), size.width - pad - box.width)
-    let y = max(min(p.y * size.height - box.height / 2, size.height - pad - box.height), pad)
-    return (string, CGRect(x: x, y: y, width: box.width, height: box.height), inset, textSize, room.height, font)
+    let x = min(max(p.x * size.width - t.size.width / 2, pad), size.width - pad - t.size.width)
+    let y = max(min(p.y * size.height - t.size.height / 2, size.height - pad - t.size.height), pad)
+    return (CGRect(origin: CGPoint(x: x, y: y), size: t.size), t.draw)
 }
-
-private let captionDrawing: NSStringDrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
 
 /// The caption's centre after a drag of `t` points in a cell of `size` that began with its bar at `box`: in the unit
 /// cell, clamped to it (the drawing then keeps the bar inside the padding).
@@ -205,18 +188,11 @@ func captionBox(_ caption: Caption, size: CGSize) -> CGRect? { captionLayout(cap
 /// `caption` drawn for a cell of `size` pixels, transparent around it; nil without text. Font, padding and bar all scale
 /// with the cell, so the preview (screen pixels) and the export (output pixels) match. At most 2 lines, then "…".
 func captionImage(_ caption: Caption, size: CGSize) -> CGImage? {
-    guard let (string, boxRect, inset, textSize, roomHeight, font) = captionLayout(caption, size: size) else { return nil }
+    guard let (box, draw) = captionLayout(caption, size: size) else { return nil }
     let format = UIGraphicsImageRendererFormat()
     format.scale = 1
     format.opaque = false
-    return UIGraphicsImageRenderer(size: size, format: format).image { _ in
-        if caption.look != .shadow {
-            (caption.look == .darkBar ? UIColor.black.withAlphaComponent(0.6) : UIColor.white.withAlphaComponent(0.85)).setFill()
-            UIBezierPath(roundedRect: boxRect, cornerRadius: font.pointSize * 0.3).fill()
-        }
-        string.draw(with: CGRect(x: boxRect.minX + inset, y: boxRect.minY + inset / 2, width: textSize.width, height: roomHeight),
-                    options: captionDrawing, context: nil)
-    }.cgImage
+    return UIGraphicsImageRenderer(size: size, format: format).image { _ in draw(box.origin) }.cgImage
 }
 
 /// Renders the collage into a Live Photo pair: a 30 fps .mov (H.264, or HEVC above 1080 px wide) and a JPEG key photo

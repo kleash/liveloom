@@ -443,7 +443,7 @@ final class ExportTests: XCTestCase {
         XCTAssert(long[1] > 0 && long[0] == 0 && long[2] == 0, "long middle caption: \(long)")
 
         var item = black
-        item.caption = Caption(text: "Hello world", position: .bottom, look: .darkBar)
+        item.caption = Caption(text: "Hello world", position: .bottom, look: .dark)
         let live = try await exportLivePhoto(items: [item], rects: rects, canvas: canvas)
         defer { for url in [live.photo, live.video] { try? FileManager.default.removeItem(at: url) } }
         let frame = lightThirds(try await pixels(live.video, at: 1))
@@ -452,7 +452,7 @@ final class ExportTests: XCTestCase {
 
     func testCaptionsSurviveDraftsAndOldDraftsStillOpen() async throws {
         var items = try await draftItems()
-        items[0].caption = Caption(text: "Beach day", position: .top, size: .large, look: .lightBar)
+        items[0].caption = Caption(text: "Beach day", position: .top, size: .large, look: .light)
         let layout = Layout(bandsAreRows: false, bands: [.init(weight: 1, cells: [1]), .init(weight: 1, cells: [1])])
         let id = try saveDraft(items: items, layout: layout, aspect: .square, style: CollageStyle(), quality: .hd, length: 3)
         defer { deleteDraft(id) }
