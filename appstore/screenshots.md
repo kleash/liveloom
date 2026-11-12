@@ -12,7 +12,7 @@ the Apple Live Photos glyph as decoration; the LIVE badge inside the Photos app 
 | # | Headline (caption) | What the screen shows |
 |---|---|---|
 | 1 | **Live Photo collages that move** | The editor with a 6-cell grid of Live Photos and videos, mid-play (pick a frame where motion is visible: hair, water, a wave), a short title in title space. This is the hero; it must read in search results. |
-| 2 | **Saved as a real Live Photo** | The result screen after Create Live Photo, or the Photos app showing the saved collage with its LIVE badge. Sub-caption: "or as a video or photo". |
+| 2 | **Saved as a real Live Photo** | The result screen after Create, or the Photos app showing the saved collage with its LIVE badge. Sub-caption: "or as a video or photo". |
 | 3 | **Hearts, film strips & scrapbook** | The template strip open on a free template (hearts or film strip) with the category tabs visible: Grid, Shapes, Scrapbook, Splits, Film. |
 | 4 | **Drag to resize. Swap with a tap.** | A grid mid-drag on a divider, or a long-press swap in progress. |
 | 5 | **Trim, crop and filter every clip** | The item editor: filmstrip trimmer with the cover frame marked, a filter row, crop in progress. |
@@ -23,5 +23,5 @@ the Apple Live Photos glyph as decoration; the LIVE badge inside the Photos app 
 iPad: the same eight, captured on the iPad layout (the collage larger, panels beside it). If the iPad layout puts
 the editor and templates side by side, use that for #3 and #5.
 
-Optional App Preview video (15–30 s, same sizes): pick photos → choose a hearts template → Create Live Photo → the
+Optional App Preview video (15–30 s, same sizes): Choose photos → Layout, Shapes, hearts → Create → the
 result playing. No music needed; App Store previews autoplay muted.

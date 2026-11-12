@@ -11,14 +11,14 @@ Liveloom is a free, open-source project by kleash.
 
 ### How do I get the Live Photo effect in other apps?
 
-Save with **Create Live Photo**. The collage is saved to Photos as a genuine Live Photo (a photo paired with its
+Save with **Create** (the big button at the bottom right). The collage is saved to Photos as a genuine Live Photo (a photo paired with its
 motion, like one from the Camera), with the LIVE badge. Then share it from Photos, or pick it from inside the other
 app. Apps that support Live Photos treat it as one: for example, Instagram offers its looping effect for it.
 
 ### Why does an app show my collage as a still photo?
 
 - **The app does not support Live Photos.** Many apps and websites keep only the still. Save the collage with
-  **Save as Video** (under More) and share the video instead.
+  **Save as Video** (in the **…** menu next to Create) and share the video instead.
 - **Live was turned off when sharing.** In the iOS share sheet, tap **Options** at the top and make sure Live (or
   "All Photos Data") is on. In Photos, check that the LIVE badge isn't crossed out.
 - **The app's own picker chose the still.** Some apps offer the motion only when you pick the photo from their
@@ -47,9 +47,11 @@ phone.
 
 1. Create an account at [console.anthropic.com](https://console.anthropic.com), add credit under Billing, and create
    an API key.
-2. In Liveloom, tap the sparkles button to open the Claude sheet, paste the key and tap **Save**.
+2. In Liveloom, tap the **ⓘ** button at the top left to open About, then **AI extras with Claude (optional)**. Paste the
+   key and tap **Save**.
 
-The key is stored only in your device's Keychain. To remove it, open the same sheet and tap **Remove**.
+Once a key is saved, a sparkles button (Claude) at the top right opens the same sheet, and a **Magic** tab joins the
+toolbar. The key is stored only in your device's Keychain. To remove it, open the same sheet and tap **Remove**.
 
 ### What does it cost?
 

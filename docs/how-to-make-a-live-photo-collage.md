@@ -40,16 +40,16 @@ iPad, and needs no account.
 
 2. **Choose a layout.** Tap **Layout** in the toolbar at the bottom. Pick a grid made for the number of items, or a
    template: Shapes (circles, hearts, arches, honeycomb), Scrapbook, Splits or Film. Under Aspect, pick 9:16 for
-   Stories, 1:1 for a square or 4:5 for a portrait post. In a grid, drag the dividers to resize the cells.
+   Stories, 1:1 for a square or 4:5 for a portrait post. In a grid, drag the white bars between the photos to resize them.
 
 3. **Fix the details (optional).** The preview plays while you edit, so you see what you'll get.
-   - **Swap:** long-press a cell and drag it onto another.
-   - **Crop and trim:** tap a cell to open its editor. Pinch and drag to crop. For a Live Photo or video, drag the
+   - **Swap:** hold a photo and drag it onto another, or tap it, tap **Swap** and tap the other photo.
+   - **Crop and trim:** tap a photo to open its editor. Pinch and drag to crop. For a Live Photo or video, drag the
      yellow handles on the filmstrip to choose which part plays.
-   - **Move a photo inside its cell:** turn on **Adjust**, then drag or pinch the photo.
+   - **Move a photo inside its frame:** tap **Adjust**, drag or pinch the photo, then tap **Done**.
    - **Style:** tap **Style** for spacing, rounded corners and the background colour.
-   - **Text:** tap **Text** to add text, emoji or a sticker shape. To caption one photo, tap its cell and type in
-     the Caption field.
+   - **Text:** tap **Text** to add text, emoji or a sticker shape. To caption one photo, tap it and type in the
+     Caption field.
 
    <!-- TODO: screenshot docs/assets/howto-3.png — the cell editor with the filmstrip trimmer. -->
 

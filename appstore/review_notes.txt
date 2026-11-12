@@ -3,9 +3,9 @@ Thank you for reviewing Liveloom.
 No account or sign-in is needed. The app has no in-app purchases and no ads.
 
 HOW TO TEST
-1. Tap the button to choose photos and allow access in the system photo picker. Pick 2 to 12 items; Live Photos and videos show the motion best, but still photos also work.
-2. Choose a layout from the template strip (Grid, Shapes, Scrapbook, Splits or Film). Drag a divider, long-press and drag a cell onto another to swap them, or tap a cell to open its editor (crop, trim, filter, caption).
-3. Tap Create Live Photo (Save as Video and Save as Photo are under More). When the export finishes, the result opens full screen and plays.
+1. Tap Choose photos and allow access in the system photo picker. Pick 2 to 12 items; Live Photos and videos show the motion best, but still photos also work.
+2. Choose a layout from the template strip (Grid, Shapes, Scrapbook, Splits or Film). Drag a white bar between photos to resize them, hold a photo and drag it onto another to swap them, or tap a photo to open its editor (crop, trim, filter, caption, Swap, Replace, Remove).
+3. Tap Create to save a Live Photo (Save as Video and Save as Photo are in the … menu next to it). When the export finishes, the result opens full screen and plays.
 
 VERIFYING THE LIVE PHOTO EXPORT
 Open the Photos app. The new collage is in Recents with the LIVE badge in the top-left corner. Touch and hold it to play its motion. Save as Video and Save as Photo give a plain video or a still instead.
@@ -14,6 +14,6 @@ PERMISSIONS
 Liveloom asks only for permission to add photos to the library (to save collages). Items are chosen with the system photo picker.
 
 CLAUDE FEATURES (OPTIONAL)
-Auto-arrange, Design with Claude and caption Suggest use Claude through the Anthropic API with the user's own API key, entered in the Claude sheet (the sparkles button). They are optional, and everything else in the app works without a key. The sheet explains what is sent: when the user taps Auto-arrange, Generate, Refine or Suggest, small previews (at most 512 px) of the selected photos and the text the user typed are sent to Anthropic. Nothing is sent otherwise, and the developer runs no server and receives nothing. The key is stored in the Keychain. Reviewers can try them with any Anthropic API key that has credit, but they are not needed to review the app.
+Auto-arrange, Design with Claude and caption Suggest use Claude through the Anthropic API with the user's own API key, entered from About (the ⓘ button at the top left) > AI extras with Claude (optional). Without a key nothing else about Claude shows; once a key is saved, a sparkles button opens the same sheet and a Magic tab appears in the toolbar. They are optional, and everything else in the app works without a key. The sheet explains what is sent: when the user taps Auto-arrange, Generate, Refine or Suggest, small previews (at most 512 px) of the selected photos and the text the user typed are sent to Anthropic. Nothing is sent otherwise, and the developer runs no server and receives nothing. The key is stored in the Keychain. Reviewers can try them with any Anthropic API key that has credit, but they are not needed to review the app.
 
 Source code: https://github.com/kleash/liveloom
