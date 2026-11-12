@@ -130,6 +130,15 @@ extension WalkthroughUITests {
         sleep(1)
         shot("xl-style")
         assertPrimaryControls()
-        for id in ["tab-layout", "tab-text", "moreExportsButton"] { assertOnScreen(id) }
+        for id in ["tab-layout", "tab-text", "moreExportsButton", "newCollageButton"] { assertOnScreen(id) }
+
+        // New collage: unsaved picks ask first; Discard goes back to the hero
+        el("newCollageButton").tap()
+        let discard = el("newCollageDiscard")
+        XCTAssertTrue(discard.waitForExistence(timeout: 5), "New collage didn't ask about the unsaved collage")
+        shot("new-collage-confirm")
+        discard.tap()
+        XCTAssertTrue(el("recapButton").waitForExistence(timeout: 5), "New collage didn't go back to the hero")
+        XCTAssertFalse(el("cell-0").exists, "New collage kept cells")
     }
 }

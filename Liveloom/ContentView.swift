@@ -73,6 +73,8 @@ struct ContentView: View {
     @State private var recapPicking = false // the picker opened by the Recap preset
     @State private var recapPending: Recap.Design? // the next full load becomes this recap
     @State private var replayIntro = false // Show intro, once the About sheet has gone
+    @State private var confirmNew = false // New collage with unsaved changes asks first
+    @State private var cleanPrint: String? // `fingerprint` at the last export, draft save or draft open
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -160,6 +162,12 @@ struct ContentView: View {
                     status = "Template saved."
                 }
             }
+        }
+        .confirmationDialog("Start a new collage?", isPresented: $confirmNew, titleVisibility: .visible) {
+            Button("Save as Draft and start new") { if let layout, saveCurrentDraft(layout) { newCollage() } }
+                .accessibilityIdentifier("newCollageSave")
+            Button("Discard", role: .destructive) { newCollage() }.accessibilityIdentifier("newCollageDiscard")
+            Button("Cancel", role: .cancel) {}
         }
         .fullScreenCover(isPresented: Binding(get: { !seenIntro }, set: { if !$0 { seenIntro = true } })) { Onboarding { seenIntro = true } }
         .sensoryFeedback(trigger: haptic) { _, new in new.kind }
@@ -328,14 +336,43 @@ struct ContentView: View {
         exported = []
     }
 
-    private func saveCurrentDraft(_ layout: Layout) {
+    @discardableResult
+    private func saveCurrentDraft(_ layout: Layout) -> Bool {
         do {
             draftID = try saveDraft(id: draftID, items: items, layout: layout, aspect: aspect, style: style, quality: quality, length: length, overlays: overlays,
                                     template: free)
             status = "Draft saved."
+            cleanPrint = fingerprint
+            return true
         } catch {
             status = "Couldn't save the draft: \(error.localizedDescription)"
+            return false
         }
+    }
+
+    /// Everything a draft keeps except the media files: equal to `cleanPrint` while nothing has changed since the last
+    /// export, draft save or draft open.
+    private var fingerprint: String {
+        String(describing: (items.map { ($0.id, $0.zoom, $0.offset, $0.trimStart, $0.trimEnd, $0.filter, $0.brightness, $0.contrast, $0.saturation,
+                                         $0.quarterTurns, $0.flipped, $0.caption) },
+                            layout, free, overlays, style.spacing, style.cornerRadius, Overlay.hex(style.background), style.titleSpace, style.titleSpaceSize,
+                            style.mark, aspect))
+    }
+
+    /// New collage: at once when nothing is unsaved, otherwise after asking.
+    private func requestNewCollage() {
+        if items.isEmpty || fingerprint == cleanPrint { newCollage() } else { confirmNew = true }
+    }
+
+    /// Back to the empty hero with a fresh look; drafts, saved templates, settings, quality and length stay.
+    private func newCollage() {
+        startOver()
+        style = CollageStyle()
+        editingText = nil
+        editingOverlay = nil
+        recapPending = nil
+        cleanPrint = nil
+        haptic.play(.impact(weight: .light))
     }
 
     private func open(_ draft: Draft) async {
@@ -358,6 +395,7 @@ struct ContentView: View {
             claudeNote = ""
             draftID = draft.id
             status = "Draft opened."
+            cleanPrint = fingerprint
         } catch {
             status = "Couldn't open the draft: \(error.localizedDescription)"
         }
@@ -509,6 +547,11 @@ struct ContentView: View {
                 .symbolEffect(.bounce, value: draftID)
                 .disabled(progress != nil || arranging)
                 .accessibilityIdentifier("draftsButton")
+            Button(action: requestNewCollage) { Label("New collage", systemImage: "plus.square.on.square") }
+                .labelStyle(.iconOnly)
+                .disabled(progress != nil || arranging)
+                .accessibilityLabel("New collage")
+                .accessibilityIdentifier("newCollageButton")
             Spacer(minLength: 0)
             if undo != nil, !arranging {
                 Button("Undo", systemImage: "arrow.uturn.backward", action: undoLast)
@@ -660,6 +703,9 @@ struct ContentView: View {
             .accessibilityIdentifier("createButton")
             .layoutPriority(1)
             Menu {
+                Button("New collage", systemImage: "plus.square.on.square", action: requestNewCollage)
+                    .accessibilityIdentifier("newCollageButton")
+                Divider()
                 Button("Save as Video", systemImage: "video") { exportTask = Task { await export(as: "Video") } }
                     .accessibilityIdentifier("saveVideoButton")
                 Button("Save as Photo", systemImage: "photo") { exportTask = Task { await export(as: "Photo") } }
@@ -674,7 +720,7 @@ struct ContentView: View {
             }
             .disabled(progress != nil)
             .accessibilityLabel("More")
-            .accessibilityHint("Save as video or photo, or save a draft.")
+            .accessibilityHint("Start a new collage, save as video or photo, or save a draft.")
             .accessibilityIdentifier("moreExportsButton")
         }
         .padding(6)
@@ -1186,6 +1232,7 @@ struct ContentView: View {
                 }
             }
             saveCount += 1
+            cleanPrint = fingerprint
             savedAs = kind // the result screen celebrates, with its own success haptic
         } catch {
             haptic.play(.error)
