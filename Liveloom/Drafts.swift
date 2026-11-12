@@ -139,19 +139,20 @@ func removeFiles(_ items: [CollageItem]) {
     for url in items.flatMap({ [$0.still, $0.video] }).compactMap({ $0 }) { try? FileManager.default.removeItem(at: url) }
 }
 
-/// Lists the drafts; tap opens one, swipe deletes it.
+/// Lists the drafts; tap opens one (asking first when the collage on screen has unsaved changes), swipe deletes it.
 struct DraftsSheet: View {
+    var unsaved = false
     let open: (Draft) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var drafts = loadDrafts()
+    @State private var asking: Draft?
 
     var body: some View {
         NavigationStack {
             List {
                 ForEach(Array(drafts.enumerated()), id: \.element.id) { i, draft in
                     Button {
-                        dismiss()
-                        open(draft)
+                        if unsaved { asking = draft } else { dismiss(); open(draft) }
                     } label: {
                         HStack {
                             Image(uiImage: UIImage(contentsOfFile: draft.folder.appendingPathComponent("thumb.jpg").path) ?? UIImage())
@@ -170,7 +171,16 @@ struct DraftsSheet: View {
                     drafts.remove(atOffsets: offsets)
                 }
             }
-            .overlay { if drafts.isEmpty { ContentUnavailableView("No Drafts", systemImage: "tray") } }
+            .overlay {
+                if drafts.isEmpty {
+                    ContentUnavailableView("No Drafts", systemImage: "tray", description: Text("Save Draft, in the ••• menu, keeps a collage here to finish later."))
+                }
+            }
+            .confirmationDialog("Open this draft?", isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+                                titleVisibility: .visible, presenting: asking) { draft in
+                Button("Discard changes and open", role: .destructive) { dismiss(); open(draft) }.accessibilityIdentifier("draftOpenDiscard")
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in Text("The collage on screen has changes that aren't saved. Cancel, then Save Draft from the ••• menu to keep them.") }
             .navigationTitle("Drafts")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }

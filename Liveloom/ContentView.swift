@@ -132,7 +132,8 @@ struct ContentView: View {
             .fullScreenCover(isPresented: Binding(get: { savedAs != nil }, set: { if !$0 { savedAs = nil } }), onDismiss: { removeExported(); askForReviewSoon() }) {
                 ResultView(kind: savedAs ?? "", files: exported, aspect: status.hasPrefix("Recap Reel") ? 9 / 16 : aspect.size.width / aspect.size.height, status: status, makeAnother: startOver)
             }
-            .sheet(isPresented: Binding(get: { editingOverlay != nil }, set: { if !$0 { editingOverlay = nil } })) {
+            // Closing a sticker's sheet deselects it too, so the next tap on a photo opens that photo.
+            .sheet(isPresented: Binding(get: { editingOverlay != nil }, set: { if !$0 { editingOverlay = nil; selectedOverlay = nil } })) {
                 if let k = overlays.firstIndex(where: { $0.id == editingOverlay }) {
                     // An edit by hand makes it the user's, so the next design keeps it.
                     OverlayEditor(overlay: Binding(get: { overlays[k] }, set: { overlays[k] = $0; overlays[k].byClaude = nil }), play: { overlayPlay = Date() }) {
@@ -154,7 +155,9 @@ struct ContentView: View {
             }) {
                 AboutView { replayIntro = true }
             }
-            .sheet(isPresented: $showDrafts) { DraftsSheet { draft in Task { await open(draft) } } }
+            .sheet(isPresented: $showDrafts) {
+                DraftsSheet(unsaved: !items.isEmpty && fingerprint != cleanPrint) { draft in Task { await open(draft) } }
+            }
             .sheet(isPresented: $showClaudeSettings, onDismiss: { hasKey = APIKeyStore.load() != nil }) { ClaudeSettings() }
             .onChange(of: hasKey) { if !hasKey, tab == .magic { tab = nil } }
             .sheet(isPresented: $showCreator) {
@@ -487,6 +490,12 @@ struct ContentView: View {
                     .photosPicker(isPresented: $recapPicking, selection: $selection, maxSelectionCount: 12, selectionBehavior: .ordered,
                                   matching: .any(of: [.images, .videos, .livePhotos]), photoLibrary: .shared())
                     .onChange(of: recapPicking) { if !recapPicking && selection.isEmpty { recapPending = nil } } // cancelled
+                    if (try? FileManager.default.contentsOfDirectory(atPath: draftsFolder.path))?.isEmpty == false { // a way back to saved work
+                        Button { showDrafts = true } label: { Label("Drafts", systemImage: "tray.full") }
+                            .loomButton()
+                            .buttonBorderShape(.capsule)
+                            .accessibilityIdentifier("draftsButton")
+                    }
                     if status != Self.prompt {
                         Text(status).font(.callout).multilineTextAlignment(.center).foregroundStyle(.secondary).accessibilityIdentifier("statusLabel")
                     }
