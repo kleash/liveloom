@@ -1,9 +1,21 @@
 import Foundation
 
-/// The year-end recap preset: a 3×4 grid, a month caption on each cell in pick order, and the year as a header title.
+/// The year-end recap preset: 12 picks in month order, a month caption on each cell and the year as a header title.
+/// The captions and title are ordinary ones the user can edit or delete.
 enum Recap {
+    /// The recap designs on offer; add a case (and its layout) for another.
+    enum Design: String, CaseIterable {
+        case grid = "Grid"
+
+        /// The layout for 12 picks.
+        var layout: Layout {
+            switch self {
+            case .grid: Layout(bandsAreRows: true, bands: Array(repeating: .init(weight: 1, cells: [1, 1, 1]), count: 4))
+            }
+        }
+    }
+
     static let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-    static let layout = Layout(bandsAreRows: true, bands: Array(repeating: .init(weight: 1, cells: [1, 1, 1]), count: 4))
 
     /// The year being recapped: last year in January, otherwise this year.
     static func year(on date: Date = .now, calendar: Calendar = .current) -> Int {

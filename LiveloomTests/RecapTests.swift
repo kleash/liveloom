@@ -3,8 +3,10 @@ import XCTest
 
 final class RecapTests: XCTestCase {
     func testPresetHas12CellsMonthsInOrderAndTheYear() {
-        XCTAssertEqual(Recap.layout.cellCount, 12)
-        XCTAssertEqual(Recap.layout.rects.count, 12)
+        for design in Recap.Design.allCases {
+            XCTAssertEqual(design.layout.cellCount, 12, "\(design)")
+            XCTAssertEqual(design.layout.rects.count, 12, "\(design)")
+        }
         XCTAssertEqual(Recap.captions(count: 12).map(\.text), ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"])
         XCTAssertEqual(Recap.captions(count: 5).map(\.text), ["Jan", "Feb", "Mar", "Apr", "May"], "fewer picks: months in order")
         XCTAssertTrue(Recap.captions(count: 12).allSatisfy { $0.position == .bottom && $0.size == .small && $0.look == .lightBar })
