@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 @main
 struct LiveloomApp: App {
     init() { removeStaleExportFrames() } // nothing is exporting yet, so any intermediates are a killed export's
-    var body: some Scene { WindowGroup { ContentView() } }
+    var body: some Scene { WindowGroup { ContentView().preferredColorScheme(.dark).tint(.loomMagenta) } } // dark flatters the photos
 }
 
 struct ContentView: View {
@@ -61,6 +61,7 @@ struct ContentView: View {
     @State private var changeRequest = ""
     @State private var designNote = "" // Claude's explanation of the design on screen
     @State private var designs = DesignHistory<(state: DesignState, selection: [PhotosPickerItem], note: String)>()
+    @State private var haptic = Haptic()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -73,7 +74,7 @@ struct ContentView: View {
                                  matching: .any(of: [.images, .videos, .livePhotos]), photoLibrary: .shared()) {
                         Label(items.isEmpty ? "Choose Photos" : "Add or Change Photos", systemImage: "photo.on.rectangle.angled")
                     }
-                    .buttonStyle(.bordered)
+                    .loomButton()
                     .accessibilityHint("Pick 2 to 12 items, or up to 30 for Claude to choose from; the pick order is the cell order.")
                     .accessibilityIdentifier("pickButton")
                     .disabled(arranging)
@@ -169,7 +170,7 @@ struct ContentView: View {
                             Button { exportTask = Task { await export(as: "Live Photo") } } label: {
                                 Label("Create Live Photo", systemImage: "livephoto").lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.borderedProminent)
+                            .loomProminent()
                             .accessibilityIdentifier("createButton")
                             Menu {
                                 Button("Save as Video", systemImage: "video") { exportTask = Task { await export(as: "Video") } }
@@ -207,13 +208,16 @@ struct ContentView: View {
             .accessibilityHidden(editingText != nil)
             .overlay { if let target = editingText, let layout { textEditor(target, layout) } }
             .toolbar(editingText == nil ? .automatic : .hidden, for: .navigationBar)
+            .background { LoomBackdrop(paused: progress != nil || savedAs != nil) }
             .navigationTitle("Liveloom")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                Button { showDrafts = true } label: { Label("Drafts", systemImage: "tray.full") }
+                ToolbarItem(placement: .principal) { Text("Liveloom").loomTitle(.title2).accessibilityAddTraits(.isHeader) }
+                ToolbarItem { Button { showDrafts = true } label: { Label("Drafts", systemImage: "tray.full") }
                     .disabled(progress != nil || arranging)
-                    .accessibilityIdentifier("draftsButton")
-                Button { showClaudeSettings = true } label: { Label("Claude", systemImage: "sparkles") }
-                    .accessibilityIdentifier("claudeSettingsButton")
+                    .accessibilityIdentifier("draftsButton") }
+                ToolbarItem { Button { showClaudeSettings = true } label: { Label("Claude", systemImage: "sparkles") }
+                    .accessibilityIdentifier("claudeSettingsButton") }
             }
             .fullScreenCover(isPresented: Binding(get: { savedAs != nil }, set: { if !$0 { savedAs = nil } }), onDismiss: removeExported) {
                 ResultView(kind: savedAs ?? "", files: exported, aspect: aspect.size.width / aspect.size.height, status: status)
@@ -246,6 +250,7 @@ struct ContentView: View {
                 }
             }
         }
+        .sensoryFeedback(trigger: haptic) { _, new in new.kind }
         .task(id: selection) { await load(selection) }
         .task(id: items.map(\.id)) { await makeProxies() }
         .onChange(of: scenePhase) { if scenePhase == .background { exportTask?.cancel() } } // GPU work isn't allowed in the background
@@ -279,6 +284,7 @@ struct ContentView: View {
         var rest = items
         rest.remove(at: i)
         withAnimation(reduceMotion ? .easeInOut : .spring(duration: 0.6)) { setItems(rest, layout: layout.removing(cell: i)) }
+        haptic.play(.impact(weight: .heavy))
         claudeNote = "Removed 1 \(item.video == nil ? "photo" : "clip")."
     }
 
@@ -294,6 +300,7 @@ struct ContentView: View {
         guard let new = swapped(items, i, j) else { return false }
         setUndo((items, layout, selection, free))
         items = new
+        haptic.play(.impact(weight: .medium))
         return true
     }
 
@@ -534,8 +541,10 @@ struct ContentView: View {
             }
             category = .grid
             claudeNote = arrangement.reason
+            haptic.play(.success)
         } catch {
             claudeNote = error.localizedDescription
+            haptic.play(.error)
         }
     }
 
@@ -559,8 +568,10 @@ struct ContentView: View {
             designNote = d.explanation
             claudeNote = d.explanation
             if refine { changeRequest = "" }
+            haptic.play(.success)
         } catch {
             claudeNote = error.localizedDescription
+            haptic.play(.error)
         }
     }
 
@@ -592,7 +603,7 @@ struct ContentView: View {
             HStack(spacing: 10) {
                 ForEach(Array(templates.enumerated()), id: \.offset) { i, template in
                     let isSaved = saved.contains(template)
-                    Button { layout = template; free = nil } label: {
+                    Button { layout = template; free = nil; haptic.play(.selection) } label: {
                         LayoutOutline(rects: template.rects)
                             .frame(width: 44 * min(1, aspect.size.width / aspect.size.height), height: 44)
                             .padding(4)
@@ -625,6 +636,7 @@ struct ContentView: View {
                     Button {
                         free = FreeTemplate(family, count: items.count, aspect: aspect, titleSpace: style.titleSpace, titleSpaceSize: style.titleSpaceSize)
                         selectedFrame = nil
+                        haptic.play(.selection)
                     } label: {
                         FreeOutline(template: FreeTemplate(family, count: items.count, aspect: aspect, titleSpace: style.titleSpace, titleSpaceSize: style.titleSpaceSize))
                             .frame(width: 44 * min(1, aspect.size.width / aspect.size.height), height: 44)
@@ -844,6 +856,7 @@ struct ContentView: View {
             claudeNote = ""
         }
         loadedSelection = picks
+        haptic.play(.impact(weight: .light))
         let stillIDs = Set(toLoad.indices.filter { toLoad[$0].supportedContentTypes.contains { $0.conforms(to: .livePhoto) } && !loaded[$0].isLivePhoto }.map { loaded[$0].id })
         let stills = items.indices.filter { stillIDs.contains(items[$0].id) }
         status = !stills.isEmpty ? "Couldn't read the video of Live Photo \(stills.map { "\($0 + 1)" }.joined(separator: ", ")), so it's used as a still."
@@ -873,6 +886,7 @@ struct ContentView: View {
         progress = 0
         stage = ""
         status = "Creating…"
+        haptic.play(.impact(weight: .medium))
         let idle = UIApplication.shared.isIdleTimerDisabled
         UIApplication.shared.isIdleTimerDisabled = true // a long 4K export must not be cut short by auto-lock
         defer { UIApplication.shared.isIdleTimerDisabled = idle }
@@ -901,7 +915,9 @@ struct ContentView: View {
                 }
             }
             savedAs = kind
+            haptic.play(.success)
         } catch {
+            haptic.play(.error)
             status = Task.isCancelled ? "Error: export stopped because Liveloom left the screen. Keep the app open until it finishes."
                 : "Error: \(error.localizedDescription)"
         }
