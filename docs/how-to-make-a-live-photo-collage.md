@@ -31,12 +31,12 @@ iPad, and needs no account.
 
 ## How to make a Live Photo collage with Liveloom
 
-<!-- TODO: screenshot docs/assets/howto-1.png — the photo picker with several Live Photos selected. -->
+<img src="assets/howto-1.png" alt="Liveloom's start screen with the Choose photos button" width="300">
 
 1. **Open Liveloom and tap Choose photos.** Pick 2 to 12 Live Photos, videos or photos; you can mix them. The order
    you pick them in is the order of the cells. Liveloom loads them and builds the collage.
 
-   <!-- TODO: screenshot docs/assets/howto-2.png — the collage preview with the Layout panel open. -->
+   <img src="assets/howto-2.png" alt="The collage preview with the Layout panel open on Shapes, Arches selected" width="300">
 
 2. **Choose a layout.** Tap **Layout** in the toolbar at the bottom. Pick a grid made for the number of items, or a
    template: Shapes (circles, hearts, arches, honeycomb), Scrapbook, Splits or Film. Under Aspect, pick 9:16 for
@@ -51,7 +51,7 @@ iPad, and needs no account.
    - **Text:** tap **Text** to add text, emoji or a sticker shape. To caption one photo, tap it and type in the
      Caption field.
 
-   <!-- TODO: screenshot docs/assets/howto-3.png — the cell editor with the filmstrip trimmer. -->
+   <img src="assets/howto-3.png" alt="The finished collage with a title, and the Create button in the toolbar" width="300">
 
 4. **Tap Create.** The big **Create** button makes a Live Photo. (For a video or a still photo, tap the **…** button
    next to it and choose **Save as Video** or **Save as Photo**.) Keep Liveloom open while it works.
@@ -59,7 +59,7 @@ iPad, and needs no account.
 5. **It's in Photos.** The finished collage opens full screen and plays. It's already saved to your Photos library
    as a Live Photo, with the LIVE badge. Tap **Share** to send it, or **Make another**.
 
-   <!-- TODO: screenshot docs/assets/howto-4.png — the result screen with Share. -->
+   <img src="assets/howto-4.png" alt="The result screen: It moves!, Saved to Photos, and Share" width="300">
 
 ## How to post it so it moves
 

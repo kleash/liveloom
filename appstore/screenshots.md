@@ -25,3 +25,50 @@ the editor and templates side by side, use that for #3 and #5.
 
 Optional App Preview video (15–30 s, same sizes): Choose photos → Layout, Shapes, hearts → Create → the
 result playing. No music needed; App Store previews autoplay muted.
+
+## Final set (2026-11-12)
+
+Captured from the final UI with only the face-free photos in `ScreenshotMedia/` (git-ignored). The plan's #4 (drag to
+resize), #7 (Design with Claude) and #8 (4K, length) were swapped for the 2026 Recap, which shows better; the empty-state
+hero went to the how-to page instead. Same captions on iPhone and iPad.
+
+| File (in `iphone-6.9/` 1320 × 2868 and `ipad-13/` 2064 × 2752) | Headline | Screen |
+|---|---|---|
+| `01-collage.png` | **Live Photo collages that move** | Six Live Photos in Arches with the title "Island days" |
+| `02-saved-live-photo.png` | **Saved as a real Live Photo** (sub: "or as a video or photo") | The result screen, "It moves!", Share |
+| `03-templates.png` | **Hearts, film strips & scrapbook** | The Layout panel on Shapes with the category chips |
+| `04-text.png` | **Text, emoji & animated stickers** | The Text panel: Marker font, yellow, entrance choice |
+| `05-trim.png` | **Trim, crop and filter every clip** | The clip editor: filters, adjustments, filmstrip trimmer |
+| `06-recap.png` | **Your 2026 Recap, month by month** | The tear-off calendar Recap, settled |
+| `07-recap-tear-off.png` | **Watch every month tear off** | The tear-off calendar mid-tear |
+| `08-recap-designs.png` | **Photo dump, film reel or tear-off** | The Recap design picker on Photo dump |
+
+README and website media in `docs/assets/`: `hero.png` (01, 06 and 02 side by side, 1572 × 1100), `howto-1..4.png`
+(raw iPhone screens at 552 × 1200: start screen, Layout panel, collage with Create, result) and `recap.gif` (the
+saved Recap Live Photo's 3 s video, 360 × 640, looping).
+
+No App Preview video: the Recap flow passes through the system photo picker, which shows the whole simulator library.
+
+### Regenerating
+
+One simulator booted at a time (iPhone 17 Pro Max, then iPad Pro 13-inch (M5)); for each:
+
+1. `xcrun simctl boot <udid>`, `xcrun simctl uninstall <udid> com.kleash.liveloom` (a fresh install; the Photos
+   permission survives it), and the clean status bar:
+   `xcrun simctl status_bar <udid> override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3`.
+2. Once per simulator, add the media dated 1 December so they're the newest items and the test can find them by label
+   (the order sets the months, January first; the last six are the main collage):
+   `cd ScreenshotMedia && swift ../scripts/redate-media.swift /tmp/ll-media "2026:12:01 09:00:00" shot01.jpeg shot05.jpeg
+   shot02.jpeg shot06.jpeg shot10.jpeg shot09.jpeg shot03.jpeg shot08.jpeg shot11.jpeg shot07.jpeg shot12.jpeg shot04.jpeg`,
+   then `xcrun simctl addmedia <udid>` with each `/tmp/ll-media/shotNN.jpeg shotNN.mov` pair in the same order.
+3. `TEST_RUNNER_LL_SCREENSHOTS=1 TEST_RUNNER_LL_SHOTS_DIR=/tmp/ll-raw/iphone xcodebuild -scheme LiveloomUI
+   -destination id=<udid> test -only-testing:LiveloomUITests/WalkthroughUITests/testScreenshots` (skipped without the
+   flag, so normal UI test runs don't take screenshots).
+4. The Recap preview replays its tear now and then: copy the best mid-tear `recap-tearing-N.png` to `recap-tearing.png`
+   (and a settled one over `recap-tearoff.png` if it caught a tear), then
+   `swift scripts/frame-screenshots.swift /tmp/ll-raw/iphone appstore/screenshots/iphone-6.9 1320 2868` (iPad: `ipad-13 2064 2752`).
+5. `xcrun simctl status_bar <udid> clear`, `xcrun simctl shutdown <udid>`.
+
+Docs: `swift scripts/make-hero.swift docs/assets/hero.png 1100 <iphone 01, 06, 02>`; `sips -Z 1200` of the raw `hero`,
+`layout`, `collage` and `result` PNGs for `howto-1..4.png`; `swift scripts/make-gif.swift <the Recap's .MOV from the
+simulator's DCIM> docs/assets/recap.gif 360 3 12`.

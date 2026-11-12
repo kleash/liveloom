@@ -13,8 +13,9 @@ video or a still photo. No account, no ads, no tracking.
 
 ## Screenshots
 
-<!-- TODO: add screenshots to docs/assets/ after the UI redesign (see appstore/screenshots.md) and list them here. -->
-*Screenshots coming soon.*
+<img src="assets/hero.png" alt="Liveloom on iPhone: a moving collage, a 2026 Recap and the saved Live Photo" width="800">
+
+<img src="assets/recap.gif" alt="A 2026 Recap tear-off calendar: the pages tear off and land month by month" width="360">
 
 ## What it does
 

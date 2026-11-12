@@ -9,3 +9,6 @@ Fixtures/*
 
 # Personal photos used only to capture App Store screenshots locally
 ScreenshotMedia/
+# Generated App Store screenshots (regenerate with appstore/screenshots.md; uploaded to App Store Connect, not kept in git)
+appstore/screenshots/iphone-6.9/
+appstore/screenshots/ipad-13/

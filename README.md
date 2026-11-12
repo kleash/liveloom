@@ -5,9 +5,9 @@ still photos into one moving collage and saves it as a genuine Live Photo, so ap
 as one (Instagram, for example, offers its looping effect for it). It can also save the collage as a video or a
 still photo. No account, no ads, no tracking.
 
-<!-- TODO: hero image. Add docs/assets/hero.png (3–4 screenshots side by side, taken after the UI redesign; see
-     appstore/screenshots.md), then replace this comment with:
-     <p align="center"><img src="docs/assets/hero.png" alt="Liveloom: a moving Live Photo collage on iPhone" width="800"></p> -->
+<p align="center"><img src="docs/assets/hero.png" alt="Liveloom: a moving Live Photo collage on iPhone" width="800"></p>
+
+<p align="center"><img src="docs/assets/recap.gif" alt="A 2026 Recap tear-off calendar: the pages tear off and land month by month" width="360"></p>
 
 <!-- TODO: App Store badge. Once the app is live, replace "#" with its App Store URL and use Apple's official
      "Download on the App Store" badge artwork (https://developer.apple.com/app-store/marketing/guidelines/). -->
