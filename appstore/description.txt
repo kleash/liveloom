@@ -21,7 +21,7 @@ EDIT EVERY CELL
 • Crop, rotate, flip
 • Filters, brightness, contrast and saturation
 • Trim videos and Live Photos with a filmstrip and pick the cover frame
-• Captions in four fonts, any colour, three looks and three sizes
+• Captions in four fonts, any color, three looks and three sizes
 
 TEXT, EMOJI AND STICKERS
 • Add text, emoji and drawn stickers (heart, star, arrow, speech bubble, sparkle, tape)

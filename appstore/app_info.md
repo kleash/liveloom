@@ -37,3 +37,6 @@ user-initiated caption and layout suggestions.
 - **Bundle ID:** com.kleash.liveloom, version 1.0.0, iOS 18 or later, iPhone and iPad
 - **Encryption:** the app declares `ITSAppUsesNonExemptEncryption = NO` (it uses only HTTPS through the system).
 - **URLs:** see `urls.txt`
+- **Localizations (store metadata only; the app's interface is English):** English (U.S.) as the primary language,
+  files in `appstore/`; English (U.K.) in `appstore/en-GB/`; Spanish (Mexico) in `appstore/es-MX/`. Each folder has
+  name, subtitle, keywords, promotional text, description and What's New. Strategy and counts are in `ASO.md`.
