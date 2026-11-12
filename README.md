@@ -12,7 +12,7 @@ still photo. No account, no ads, no tracking.
 <!-- TODO: App Store badge. Once the app is live, replace "#" with its App Store URL and use Apple's official
      "Download on the App Store" badge artwork (https://developer.apple.com/app-store/marketing/guidelines/). -->
 [**Download on the App Store**](#) (coming soon) · [Website](https://kleash.github.io/liveloom/) ·
-[Support](https://kleash.github.io/liveloom/support) · [Privacy](https://kleash.github.io/liveloom/privacy)
+[Support](https://kleash.github.io/liveloom/support) · [Privacy](https://kleash.github.io/liveloom/privacy) · [How to make a Live Photo collage](https://kleash.github.io/liveloom/how-to-make-a-live-photo-collage)
 
 ## Features
 

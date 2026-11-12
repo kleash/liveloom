@@ -27,6 +27,7 @@ video or a still photo. No account, no ads, no tracking.
 
 ## More
 
+- [How to make a Live Photo collage on iPhone](how-to-make-a-live-photo-collage)
 - [Support and FAQ](support)
 - [Privacy policy](privacy)
 - [Source code on GitHub](https://github.com/kleash/liveloom) (MIT license)
