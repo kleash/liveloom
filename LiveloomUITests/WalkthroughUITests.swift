@@ -30,22 +30,34 @@ final class WalkthroughUITests: XCTestCase {
     }
     var window: CGRect { app.windows.firstMatch.frame }
 
-    /// Scrolls the main scroll view until `e` lies fully below the nav bar and inside the window.
+    /// Scrolls the open panel until `e` lies inside it; everything else on the main screen is always in view.
     func reveal(_ e: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        let panel = el("panelScroll")
         for _ in 0..<10 {
-            guard e.exists else { break }
-            let f = e.frame, w = window
-            let top = max(w.minY + 60, app.navigationBars.firstMatch.exists ? app.navigationBars.firstMatch.frame.maxY : 0)
-            let dy: CGFloat = f.maxY > w.maxY - 10 ? -min(f.maxY - w.maxY + 40, 300, max(f.minY - top, 60))
-                : f.minY < top ? min(top - f.minY + 40, 300) : 0
-            if dy == 0 { break }
-            // Both ends from normalized offsets: withOffset() drags go the wrong way in landscape. Left margin: the right one is the scroll indicator.
-            let sv = app.scrollViews.firstMatch, h = sv.frame.height
-            let start = sv.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5))
-            start.press(forDuration: 0.05, thenDragTo: sv.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5 + dy / h)),
+            guard e.exists, panel.exists, !e.isHittable else { break }
+            // Only the panel's content can be out of view (a cell under a sticker isn't hittable either, but is in view).
+            let id = e.identifier
+            if !id.isEmpty, panel.descendants(matching: .any).matching(identifier: id).count == 0 { break }
+            let f = e.frame, p = panel.frame
+            let dy: CGFloat = f.maxY > p.maxY - 4 ? -min(f.maxY - p.maxY + 20, p.height * 0.7) : f.minY < p.minY + 4 ? min(p.minY - f.minY + 20, p.height * 0.7) : 0
+            if dy == 0 || p.height < 40 { break }
+            let start = panel.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5))
+            start.press(forDuration: 0.05, thenDragTo: panel.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5 + dy / p.height)),
                         withVelocity: .slow, thenHoldForDuration: 0.3)
         }
-        XCTAssertTrue(e.exists && e.isHittable, "\(e) not reachable", file: file, line: line)
+        XCTAssertTrue(e.exists && (e.isHittable || window.contains(e.frame)), "\(e) not reachable", file: file, line: line)
+    }
+
+    /// Opens the toolbar tab `name` (layout, style, text, magic) unless it's open already.
+    func openTab(_ name: String) {
+        let t = el("tab-\(name)")
+        XCTAssertTrue(t.waitForExistence(timeout: 5), "tab \(name) missing")
+        // A tap right after a menu closes can be eaten by the dismissal, so retry until the tab is selected.
+        for _ in 0..<3 where !t.isSelected {
+            t.tap()
+            _ = XCTWaiter.wait(for: [expectation(for: NSPredicate(format: "selected == true"), evaluatedWith: t)], timeout: 2)
+        }
+        XCTAssertTrue(t.isSelected, "tab \(name) didn't open")
     }
 
     /// A control must be non-empty and lie inside the window once scrolled to.
@@ -190,6 +202,7 @@ final class WalkthroughUITests: XCTestCase {
         print("LL moving cells: \(moving)")
 
         // 3. Third template
+        openTab("layout")
         let before3 = frames()
         let third = labeled("label BEGINSWITH %@", "Layout 3 of")
         XCTAssertTrue(third.exists, "template 3 missing")
@@ -263,7 +276,7 @@ final class WalkthroughUITests: XCTestCase {
         if mono.exists { mono.tap(); XCTAssertTrue(mono.isSelected, "filter not selected") } else { XCTFail("filter Mono missing") }
         let trim = el("trimStart")
         if trim.exists {
-            if !trim.isHittable { app.swipeUp() }
+            for _ in 0..<3 where !trim.isHittable || trim.frame.maxY > window.maxY - 60 { app.swipeUp() }
             let v = trim.value as? String
             // The handles sit on a filmstrip; drag the start handle toward the middle as a user would.
             let handle = trim.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -283,6 +296,7 @@ final class WalkthroughUITests: XCTestCase {
             captionField.typeText("Beach day")
             XCTAssertEqual(captionField.value as? String, "Beach day")
             XCTAssertFalse(el("suggestCaptionButton").isEnabled, "Suggest with Claude should need a saved key")
+            XCTAssertTrue(el("claudeAddKeyButton").exists, "no Add key beside Suggest")
             shot("editor")
             el("captionStyleButton").tap()
             XCTAssertTrue(done.waitForNonExistence(timeout: 5), "Text style didn't close the editor")
@@ -311,6 +325,7 @@ final class WalkthroughUITests: XCTestCase {
         adjust.tap()
 
         // 7. Style sliders and aspect
+        openTab("style")
         for id in ["spacingSlider", "cornerSlider"] {
             let s = el(id)
             reveal(s)
@@ -337,6 +352,7 @@ final class WalkthroughUITests: XCTestCase {
         titleSpace.tap()
         app.buttons["None"].firstMatch.tap()
         XCTAssertTrue(spaceSize.waitForNonExistence(timeout: 5), "size stays without title space")
+        openTab("layout")
         let aspect = el("aspectPicker")
         reveal(aspect)
         let previewBefore = cell0.frame.union(el("cell-3").frame)
@@ -349,6 +365,7 @@ final class WalkthroughUITests: XCTestCase {
         shot("styled-9x16")
 
         // 7b. Quality and length (the Create below then exercises a 4K, 5 s export)
+        openTab("style")
         reveal(el("qualityPicker"))
         app.buttons["4K"].tap()
         XCTAssertTrue(app.buttons["4K"].isSelected)
@@ -360,6 +377,7 @@ final class WalkthroughUITests: XCTestCase {
         shot("quality-length")
 
         // 8. Sheets
+        openTab("layout")
         reveal(el("newTemplateButton"))
         el("newTemplateButton").tap()
         XCTAssertTrue(app.buttons["Cancel"].waitForExistence(timeout: 5), "template sheet didn't open")
@@ -372,10 +390,18 @@ final class WalkthroughUITests: XCTestCase {
         app.navigationBars["Claude"].buttons["Done"].tap()
         XCTAssertTrue(el("apiKeyField").waitForNonExistence(timeout: 5))
         // Design with Claude needs a saved key; without one it is disabled and the hint says how to get one.
+        openTab("magic")
         let designButton = el("designButton")
         reveal(designButton)
         XCTAssertFalse(designButton.isEnabled, "Design with Claude should need a saved key")
-        XCTAssertTrue(labeled("label == %@", "Save a Claude API key (sparkles button) to use Auto-arrange and Design with Claude.").exists, "no-key hint missing")
+        // Claude is optional and says so; Add key opens the key sheet.
+        XCTAssertTrue(el("claudeOptionalNote").exists, "the optional note is missing")
+        let addKey = el("claudeAddKeyButton")
+        reveal(addKey)
+        addKey.tap()
+        XCTAssertTrue(el("apiKeyField").waitForExistence(timeout: 5), "Add key didn't open the key sheet")
+        app.navigationBars["Claude"].buttons["Done"].tap()
+        XCTAssertTrue(el("apiKeyField").waitForNonExistence(timeout: 5))
         shot("design-needs-key")
 
         // 8b. Remove a cell from its editor (the layout closes the gap), then Undo brings it back
@@ -421,10 +447,10 @@ final class WalkthroughUITests: XCTestCase {
 
         // 8d. Overlays: a text placed with Footer, an emoji and a star; drag the star; tap the text to reopen it
         func addOverlay(_ kind: String) {
-            reveal(el("addOverlayButton"))
-            el("addOverlayButton").tap()
-            XCTAssertTrue(app.buttons[kind].waitForExistence(timeout: 5), "\(kind) missing from Add")
-            app.buttons[kind].tap()
+            openTab("text")
+            let add = el("addOverlay-\(kind)")
+            reveal(add)
+            add.tap()
             XCTAssertTrue(el(kind == "Text" ? "textPanelDone" : "overlayDone").waitForExistence(timeout: 5), "\(kind) editor didn't open")
         }
         addOverlay("Text")
@@ -499,7 +525,8 @@ final class WalkthroughUITests: XCTestCase {
         let status = el("statusLabel")
 
         // 9b. Drafts: save, reopen from the sheet (cells, quality and length come back), then swipe-delete it
-        reveal(el("saveDraftButton"))
+        el("moreExportsButton").tap()
+        XCTAssertTrue(el("saveDraftButton").waitForExistence(timeout: 5), "Save Draft missing from More")
         el("saveDraftButton").tap()
         XCTAssertEqual(status.label, "Draft saved.")
         el("draftsButton").tap()
@@ -513,6 +540,7 @@ final class WalkthroughUITests: XCTestCase {
         XCTAssertTrue(el("cell-4").waitForExistence(timeout: 5), "cells didn't come back")
         XCTAssertFalse(el("cell-5").exists)
         XCTAssertTrue(el("overlay-2").exists && !el("overlay-3").exists, "overlays didn't come back with the draft")
+        openTab("style")
         XCTAssertTrue(app.buttons["4K"].isSelected && app.buttons["5 s"].isSelected, "quality/length not restored")
         shot("draft-reopened")
         el("draftsButton").tap()

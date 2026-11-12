@@ -114,7 +114,7 @@ struct TipLine: View {
         "Choose 4K for a sharper export.",
         "Save as Video keeps the full length of a long collage.",
         "Save Draft keeps a collage to finish later.",
-        "With your own Claude key, Auto-arrange picks the layout, order and crops.",
+        "Optional: with your own Claude key, Auto-arrange picks the layout, order and crops.",
     ]
 
     var body: some View {

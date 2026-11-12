@@ -92,7 +92,7 @@ struct TemplateChips: View {
                     Button(c.rawValue) { category = c }
                         .font(.callout)
                         .buttonStyle(.bordered)
-                        .tint(category == c ? .accentColor : .secondary)
+                        .tint(category == c ? .loomMagenta : .secondary)
                         .accessibilityAddTraits(category == c ? .isSelected : [])
                         .accessibilityIdentifier("templateCategory-\(c.rawValue)")
                 }

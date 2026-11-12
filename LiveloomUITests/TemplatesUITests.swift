@@ -24,6 +24,7 @@ extension WalkthroughUITests {
         // Each category, then a template in it; Grid still lists the band layouts.
         let picks = [("Shapes", "hearts"), ("Splits", "waveSplit"), ("Film", "filmStrip"), ("Scrapbook", "polaroidScatter")]
         for (category, family) in picks {
+            openTab("layout")
             let chip = el("templateCategory-\(category)")
             reveal(chip)
             chip.tap()
@@ -34,6 +35,7 @@ extension WalkthroughUITests {
             thumb.tap()
             XCTAssertTrue(thumb.isSelected, "\(family) not selected")
             XCTAssertNotEqual(frames(), before, "\(family) didn't change the cells")
+            openTab("style")
             XCTAssertFalse(el("spacingSlider").exists, "spacing applies only to grids")
             XCTAssertFalse(el("saveCurrentTemplateButton").exists, "Save as Template is for grids")
             XCTAssertTrue(el("gradientPicker").exists, "gradient colour missing")
@@ -41,6 +43,7 @@ extension WalkthroughUITests {
             shot("template-\(category.lowercased())-\(family)")
         }
         // Title space keeps a band free of photos, so the layout gets shorter.
+        openTab("style")
         let titleSpace = el("titleSpacePicker")
         reveal(titleSpace)
         let full = frames()
@@ -55,6 +58,7 @@ extension WalkthroughUITests {
         reveal(titleSpace)
         titleSpace.tap()
         app.buttons["None"].firstMatch.tap()
+        openTab("layout")
         el("templateCategory-Grid").tap()
         XCTAssertTrue(labeled("label BEGINSWITH %@", "Layout 1 of").waitForExistence(timeout: 5), "grid templates missing")
         shot("template-grid-chips")

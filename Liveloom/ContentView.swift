@@ -10,6 +10,7 @@ struct LiveloomApp: App {
 }
 
 struct ContentView: View {
+    static let prompt = "Choose 2 to 12 photos, Live Photos or videos."
     @State private var selection: [PhotosPickerItem] = []
     @State private var items: [CollageItem] = []
     @State private var templates: [Layout] = [] // saved, then generated, for the current item count
@@ -27,7 +28,7 @@ struct ContentView: View {
     @State private var swapFrom: Int? // Swap from the editor: the cell waiting for the user to tap the one to swap with
     @State private var showCreator = false
     @State private var progress: Double?
-    @State private var status = "Choose 2 to 12 photos, Live Photos or videos (up to 30 with a Claude key)."
+    @State private var status = ContentView.prompt
     @State private var savedAs: String? // "Live Photo" or "Video" while the result screen shows `exported`
     @State private var showClaudeSettings = false
     @State private var hasKey = APIKeyStore.load() != nil
@@ -40,7 +41,8 @@ struct ContentView: View {
     @State private var loadedSelection: [PhotosPickerItem] = [] // the picks the items already reflect, so setting `selection` to it doesn't reload
     @State private var pickOf: [UUID: PhotosPickerItem] = [:] // each loaded item's pick, by item id
     @State private var exported: [URL] = [] // the last export's files, kept while the result screen shows them
-    @State private var visibleHeight: CGFloat = 560
+    @State private var tab: EditorTab? // the open panel above the toolbar
+    @State private var panelHeight: CGFloat = 0 // the open panel's content, so a short one takes only its height
     @State private var quality = ExportQuality.hd
     @State private var length = 3.0
     @State private var draftID: UUID? // the open draft; Save Draft updates it
@@ -67,155 +69,44 @@ struct ContentView: View {
 
     var body: some View {
         NavigationStack {
-            ScrollViewReader { scroller in ScrollView {
-                VStack(spacing: 16) {
-                    // The shared library only gives picks their asset identifiers; reading assets still needs no permission.
-                    PhotosPicker(selection: $selection, maxSelectionCount: 30, selectionBehavior: .ordered,
-                                 matching: .any(of: [.images, .videos, .livePhotos]), photoLibrary: .shared()) {
-                        Label(items.isEmpty ? "Choose Photos" : "Add or Change Photos", systemImage: "photo.on.rectangle.angled")
-                    }
-                    .loomButton()
-                    .accessibilityHint("Pick 2 to 12 items, or up to 30 for Claude to choose from; the pick order is the cell order.")
-                    .accessibilityIdentifier("pickButton")
-                    .disabled(arranging)
-
-                    if !loading.isEmpty {
-                        LoadingView(kinds: loading.map(\.kind), items: loading.map(\.item), layout: loadingLayout,
-                                    aspect: aspect.size.width / aspect.size.height, style: style)
-                            .frame(maxHeight: loadingAdds ? 200 : min(max(560, visibleHeight * 0.62), visibleHeight - 32))
-                    }
-                    let showsCollage = loading.isEmpty || loadingAdds // a full reload's loading view stands in for it
-                    if showsCollage, items.count > 12 {
-                        Text(hasKey ? "Tap Auto-arrange to keep the best \(keep) of \(items.count)." : "Select up to 12, or save a Claude key to pick the best automatically.")
-                            .multilineTextAlignment(.center)
-                        autoArrangeControls
-                    } else if showsCollage, let layout, items.count >= 2, layout.cellCount == items.count {
-                        TemplateChips(category: $category)
-                        if category == .grid { templateStrip } else { freeTemplateStrip }
-                        HStack {
-                            Button("New Template", systemImage: "square.grid.3x3.square") { showCreator = true }
-                                .accessibilityIdentifier("newTemplateButton")
-                            Spacer()
-                            Menu {
-                                Button("Text", systemImage: "textformat") { addOverlay(Overlay(kind: .text, text: "Your text", size: 0.08)) }
-                                Button("Emoji", systemImage: "face.smiling") { addOverlay(Overlay(kind: .emoji, text: "😍", size: 0.15)) }
-                                Button("Shape", systemImage: "heart") { addOverlay(Overlay(kind: .shape, color: "#FF375F", size: 0.2)) }
-                            } label: { Label("Add", systemImage: "plus.circle") }
-                            .accessibilityLabel("Add text or sticker")
-                            .accessibilityIdentifier("addOverlayButton")
-                            if free == nil { // saved templates are grids only
-                                Spacer()
-                                Button("Save as Template", systemImage: "square.and.arrow.down") {
-                                    if !saved.contains(layout) { saved.append(layout); Layout.setSaved(saved) }
-                                    status = "Layout saved as a template."
+            GeometryReader { geo in
+                let wide = geo.size.width > geo.size.height // landscape and iPad landscape: the panel sits beside the preview
+                Group {
+                    if let layout, editable {
+                        if wide {
+                            HStack(spacing: 14) {
+                                stage(layout)
+                                VStack(spacing: 10) {
+                                    Spacer(minLength: 0)
+                                    panel(maxHeight: geo.size.height - 90)
+                                    mainToolbar
                                 }
-                                .accessibilityIdentifier("saveCurrentTemplateButton")
+                                .frame(width: min(400, geo.size.width * 0.42))
                             }
-                        }
-                        .font(.callout)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                        Picker("Aspect ratio", selection: $aspect) {
-                            ForEach(CanvasAspect.allCases, id: \.self) { Text($0.rawValue) }
-                        }
-                        .pickerStyle(.segmented)
-                        .accessibilityIdentifier("aspectPicker")
-                        Picker("Quality", selection: $quality) {
-                            ForEach(ExportQuality.allCases, id: \.self) { Text($0.rawValue) }
-                        }
-                        .pickerStyle(.segmented)
-                        .accessibilityIdentifier("qualityPicker")
-                        Picker("Length", selection: Binding(get: { length }, set: { setLength($0) })) {
-                            ForEach(collageLengths, id: \.self) { Text("\(Int($0)) s") }
-                        }
-                        .pickerStyle(.segmented)
-                        .accessibilityIdentifier("lengthPicker")
-                        if length > 3 {
-                            Text("Longer than 3 s may not play in full as a Live Photo in other apps. Save as Video keeps the full length.")
-                                .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                        }
-                        styleControls
-                        if arranging {
-                            Text(designing ? "Claude is designing your story" : "Claude is arranging your collage").font(.headline)
-                                .accessibilityIdentifier("arrangingHeadline")
-                            TipLine(statuses: designing ? ["Sending \(items.count) previews and your brief to Claude…", "Waiting for Claude's design…"]
-                                : ["Sending \(items.count) previews to Claude…", "Waiting for Claude's layout…"])
-                        }
-                        Toggle("Adjust", systemImage: "hand.draw", isOn: Binding(get: { adjustOn }, set: { on in
-                            adjustOn = on
-                            selectedFrame = nil
-                            // The page can't scroll while adjusting, so bring the whole preview into view first.
-                            if on { withAnimation { scroller.scrollTo("preview", anchor: .bottom) } }
-                        }))
-                            .toggleStyle(.button)
-                            .font(.callout)
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                            .accessibilityHint(free == nil ? "While on, drag a photo to move it in its cell, pinch to zoom, and drag a caption to place it."
-                                : "While on, drag a photo to move it in its cell, pinch to zoom, drag a caption to place it, and tap a cell for handles that move, resize and turn it.")
-                            .accessibilityIdentifier("adjustToggle")
-                        if swapFrom != nil {
-                            HStack {
-                                Text("Tap the photo to swap with").font(.callout.bold())
-                                Spacer()
-                                Button("Cancel") { swapFrom = nil }.accessibilityIdentifier("swapCancel")
+                        } else {
+                            VStack(spacing: 10) {
+                                stage(layout)
+                                panel(maxHeight: geo.size.height * 0.42)
+                                mainToolbar
                             }
-                            .padding(.horizontal, 12).padding(.vertical, 8)
-                            .background(.yellow.opacity(0.25), in: .rect(cornerRadius: 8))
-                            .accessibilityIdentifier("swapBanner")
+                            .frame(maxWidth: 720)
+                            .frame(maxWidth: .infinity)
                         }
-                        preview(layout).frame(maxHeight: min(max(560, visibleHeight * 0.62), visibleHeight - 32)).disabled(arranging || !loading.isEmpty)
-                            .id("preview")
-                        autoArrangeControls
-                        HStack {
-                            Button { exportTask = Task { await export(as: "Live Photo") } } label: {
-                                Label("Create Live Photo", systemImage: "livephoto").lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
-                            }
-                            .loomProminent()
-                            .accessibilityIdentifier("createButton")
-                            Menu {
-                                Button("Save as Video", systemImage: "video") { exportTask = Task { await export(as: "Video") } }
-                                    .accessibilityIdentifier("saveVideoButton")
-                                Button("Save as Photo", systemImage: "photo") { exportTask = Task { await export(as: "Photo") } }
-                                    .accessibilityIdentifier("savePhotoButton")
-                            } label: {
-                                Label("More", systemImage: "ellipsis.circle").lineLimit(1)
-                            }
-                            .buttonStyle(.bordered)
-                            .fixedSize()
-                            .accessibilityIdentifier("moreExportsButton")
-                        }
-                        .disabled(progress != nil)
-                        Button("Save Draft", systemImage: "square.and.arrow.down.on.square") { saveCurrentDraft(layout) }
-                            .buttonStyle(.bordered)
-                            .disabled(progress != nil)
-                            .accessibilityIdentifier("saveDraftButton")
-                    }
-                    if let progress {
-                        ProgressView(value: progress).accessibilityLabel("Creating")
-                        Text(stage).font(.callout).accessibilityIdentifier("exportStage")
-                        TipLine()
-                    }
-                    if loading.isEmpty { // the loading view says it all
-                        Text(status).font(.callout).multilineTextAlignment(.center).accessibilityIdentifier("statusLabel")
+                    } else {
+                        startView
                     }
                 }
-                .padding()
-                .frame(maxWidth: 720)
-                .frame(maxWidth: .infinity)
-            } }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { visibleHeight = $0 }
-            .scrollDisabled(adjustOn) // drags on the preview adjust it rather than scroll the page
+                .padding(.horizontal)
+                .padding(.bottom, 8)
+            }
             .accessibilityHidden(editingText != nil)
             .overlay { if let target = editingText, let layout { textEditor(target, layout) } }
             .toolbar(editingText == nil ? .automatic : .hidden, for: .navigationBar)
-            .background { LoomBackdrop(paused: progress != nil || savedAs != nil) }
+            .background { LoomBackdrop(paused: progress != nil || savedAs != nil || editingText != nil) }
             .navigationTitle("Liveloom")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) { Text("Liveloom").loomTitle(.title2).accessibilityAddTraits(.isHeader) }
-                ToolbarItem { Button { showDrafts = true } label: { Label("Drafts", systemImage: "tray.full") }
-                    .disabled(progress != nil || arranging)
-                    .accessibilityIdentifier("draftsButton") }
                 ToolbarItem { Button { showClaudeSettings = true } label: { Label("Claude", systemImage: "sparkles") }
                     .accessibilityIdentifier("claudeSettingsButton") }
             }
@@ -369,7 +260,7 @@ struct ContentView: View {
                           done: { editingText = nil })
             }
         }
-        .background(Color(.systemBackground))
+        .background { LoomBackdrop() }
     }
 
     private func setItems(_ new: [CollageItem], layout newLayout: Layout?) {
@@ -470,8 +361,277 @@ struct ContentView: View {
         .font(.callout)
     }
 
-    private var autoArrangeControls: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    /// Whether the collage editor shows: a grid for the items is ready and no full reload is replacing them.
+    private var editable: Bool {
+        (loading.isEmpty || loadingAdds) && items.count >= 2 && layout?.cellCount == items.count
+    }
+
+    private func photosPicker(@ViewBuilder label: () -> some View) -> some View {
+        // The shared library only gives picks their asset identifiers; reading assets still needs no permission.
+        PhotosPicker(selection: $selection, maxSelectionCount: 30, selectionBehavior: .ordered,
+                     matching: .any(of: [.images, .videos, .livePhotos]), photoLibrary: .shared(), label: label)
+            .accessibilityLabel(items.isEmpty ? "Choose Photos" : "Add or Change Photos")
+            .accessibilityHint("Pick 2 to 12 items, or up to 30 for Claude to choose from; the pick order is the cell order.")
+            .accessibilityIdentifier("pickButton")
+            .disabled(arranging || progress != nil)
+    }
+
+    /// No collage yet (or more than 12 items, or a full reload): the picker, the loading view or Claude's controls.
+    private var startView: some View {
+        ScrollView {
+            VStack(spacing: 18) {
+                if !loading.isEmpty {
+                    LoadingView(kinds: loading.map(\.kind), items: loading.map(\.item), layout: loadingLayout,
+                                aspect: aspect.size.width / aspect.size.height, style: style)
+                        .frame(maxHeight: 520)
+                        .padding()
+                        .loomGlass()
+                } else if items.count > 12 {
+                    Text(hasKey ? "Tap Auto-arrange to keep the best \(keep) of \(items.count)." : "Select up to 12 — or, optionally, add a Claude key to pick the best automatically.")
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                    magicControls.padding().loomGlass()
+                }
+                photosPicker {
+                    Label(items.isEmpty ? "Choose Photos" : "Add or Change Photos", systemImage: "photo.on.rectangle.angled")
+                        .font(.headline)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                }
+                .loomProminent()
+                if loading.isEmpty { // the loading view says it all
+                    Text(status).font(.callout).multilineTextAlignment(.center).foregroundStyle(.secondary).accessibilityIdentifier("statusLabel")
+                }
+            }
+            .padding(.vertical, 24)
+            .frame(maxWidth: 560)
+            .frame(maxWidth: .infinity)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    /// The preview as large as fits, with its small buttons above and the status under it.
+    private func stage(_ layout: Layout) -> some View {
+        VStack(spacing: 8) {
+            ViewThatFits(in: .horizontal) { topRow(iconOnly: false); topRow(iconOnly: true) }
+            if swapFrom != nil {
+                HStack {
+                    Text("Tap the photo to swap with").font(.callout.bold())
+                    Spacer()
+                    Button("Cancel") { swapFrom = nil }.accessibilityIdentifier("swapCancel")
+                }
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .loomGlass(Capsule(), tint: .yellow.opacity(0.3))
+                .accessibilityIdentifier("swapBanner")
+            }
+            if !loading.isEmpty { // picks being added; the collage stays on screen
+                LoadingView(kinds: loading.map(\.kind), items: loading.map(\.item), layout: loadingLayout,
+                            aspect: aspect.size.width / aspect.size.height, style: style)
+                    .frame(maxHeight: 160)
+            }
+            preview(layout)
+                .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .disabled(arranging || !loading.isEmpty || progress != nil)
+            statusArea
+        }
+    }
+
+    private func topRow(iconOnly: Bool) -> some View {
+        HStack(spacing: 8) {
+            photosPicker { Label("Photos", systemImage: "photo.on.rectangle.angled") }
+            Button { showDrafts = true } label: { Label("Drafts", systemImage: "tray.full") }
+                .labelStyle(.iconOnly)
+                .disabled(progress != nil || arranging)
+                .accessibilityIdentifier("draftsButton")
+            Spacer(minLength: 0)
+            if undo != nil, !arranging {
+                Button("Undo", systemImage: "arrow.uturn.backward", action: undoLast)
+                    .disabled(progress != nil)
+                    .accessibilityIdentifier("autoArrangeUndo")
+            }
+            Toggle("Adjust", systemImage: "hand.draw", isOn: Binding(get: { adjustOn }, set: { adjustOn = $0; selectedFrame = nil }))
+                .toggleStyle(.button)
+                .tint(.loomOrange)
+                .accessibilityHint(free == nil ? "While on, drag a photo to move it in its cell, pinch to zoom, and drag a caption to place it."
+                    : "While on, drag a photo to move it in its cell, pinch to zoom, drag a caption to place it, and tap a cell for handles that move, resize and turn it.")
+                .accessibilityIdentifier("adjustToggle")
+        }
+        .labelStyle(FitLabel(iconOnly: iconOnly))
+        .font(.callout.weight(.semibold))
+        .lineLimit(1)
+        .loomButton()
+        .buttonBorderShape(.capsule)
+    }
+
+    /// Export progress, Claude at work, then the status line and Claude's last note.
+    private var statusArea: some View {
+        VStack(spacing: 4) {
+            if let progress {
+                ProgressView(value: progress).tint(.loomOrange).accessibilityLabel("Creating")
+                Text(stage).font(.callout.weight(.semibold)).accessibilityIdentifier("exportStage")
+                TipLine()
+            } else if arranging {
+                Text(designing ? "Claude is designing your story" : "Claude is arranging your collage").font(.headline)
+                    .accessibilityIdentifier("arrangingHeadline")
+                TipLine(statuses: designing ? ["Sending \(items.count) previews and your brief to Claude…", "Waiting for Claude's design…"]
+                    : ["Sending \(items.count) previews to Claude…", "Waiting for Claude's layout…"])
+            }
+            Text(status).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).lineLimit(2)
+                .accessibilityIdentifier("statusLabel")
+            if !claudeNote.isEmpty {
+                Text(claudeNote).font(.footnote).multilineTextAlignment(.center).lineLimit(3).accessibilityIdentifier("claudeNote")
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// The open tab's panel, as tall as its content up to `maxHeight`, scrolling past that.
+    @ViewBuilder private func panel(maxHeight: CGFloat) -> some View {
+        if let tab {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) { panelContent(tab) }
+                    .padding(14)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { panelHeight = $0 }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .accessibilityIdentifier("panelScroll")
+            .frame(height: min(panelHeight, maxHeight))
+            .loomGlass()
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    @ViewBuilder private func panelContent(_ tab: EditorTab) -> some View {
+        switch tab {
+        case .layout:
+            TemplateChips(category: $category)
+            if category == .grid { templateStrip } else { freeTemplateStrip }
+            HStack {
+                Button("New Template", systemImage: "square.grid.3x3.square") { showCreator = true }
+                    .accessibilityIdentifier("newTemplateButton")
+                if free == nil, let layout { // saved templates are grids only
+                    Spacer()
+                    Button("Save as Template", systemImage: "square.and.arrow.down") {
+                        if !saved.contains(layout) { saved.append(layout); Layout.setSaved(saved) }
+                        status = "Layout saved as a template."
+                    }
+                    .accessibilityIdentifier("saveCurrentTemplateButton")
+                }
+            }
+            .font(.callout)
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            PanelLabel("Aspect")
+            Picker("Aspect ratio", selection: $aspect) {
+                ForEach(CanvasAspect.allCases, id: \.self) { Text($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("aspectPicker")
+        case .style:
+            styleControls
+            PanelLabel("Quality")
+            Picker("Quality", selection: $quality) {
+                ForEach(ExportQuality.allCases, id: \.self) { Text($0.rawValue) }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("qualityPicker")
+            PanelLabel("Length")
+            Picker("Length", selection: Binding(get: { length }, set: { setLength($0) })) {
+                ForEach(collageLengths, id: \.self) { Text("\(Int($0)) s") }
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("lengthPicker")
+            if length > 3 {
+                Text("Longer than 3 s may not play in full as a Live Photo in other apps. Save as Video keeps the full length.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        case .text:
+            HStack(spacing: 10) {
+                addTile("Text", "textformat") { addOverlay(Overlay(kind: .text, text: "Your text", size: 0.08)) }
+                addTile("Emoji", "face.smiling") { addOverlay(Overlay(kind: .emoji, text: "😍", size: 0.15)) }
+                addTile("Shape", "heart") { addOverlay(Overlay(kind: .shape, color: "#FF375F", size: 0.2)) }
+            }
+            Text("Tap a photo to give it a caption; tap text or a sticker on the collage to edit it.").font(.caption).foregroundStyle(.secondary)
+        case .magic:
+            magicControls
+        }
+    }
+
+    private func addTile(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: symbol).font(.title2)
+                Text(title).font(.callout.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .frame(maxWidth: .infinity, minHeight: 64)
+        }
+        .loomButton()
+        .buttonBorderShape(.roundedRectangle(radius: 16))
+        .accessibilityLabel("Add \(title.lowercased())")
+        .accessibilityIdentifier("addOverlay-\(title)")
+    }
+
+    /// The tabs, then Create (a Live Photo) and More (video, photo, draft), always in reach.
+    private var mainToolbar: some View {
+        HStack(spacing: 4) {
+            ForEach(EditorTab.allCases, id: \.self) { t in
+                TabButton(tab: t, selected: tab == t) { withAnimation(cellSpring) { tab = tab == t ? nil : t } }
+            }
+            Button { exportTask = Task { await export(as: "Live Photo") } } label: {
+                Label("Create", systemImage: "livephoto").font(.headline).lineLimit(1).padding(.vertical, 4)
+            }
+            .loomProminent()
+            .buttonBorderShape(.capsule)
+            .disabled(progress != nil)
+            .accessibilityLabel("Create Live Photo")
+            .accessibilityIdentifier("createButton")
+            .layoutPriority(1)
+            Menu {
+                Button("Save as Video", systemImage: "video") { exportTask = Task { await export(as: "Video") } }
+                    .accessibilityIdentifier("saveVideoButton")
+                Button("Save as Photo", systemImage: "photo") { exportTask = Task { await export(as: "Photo") } }
+                    .accessibilityIdentifier("savePhotoButton")
+                Divider()
+                if let layout {
+                    Button("Save Draft", systemImage: "square.and.arrow.down.on.square") { saveCurrentDraft(layout) }
+                        .accessibilityIdentifier("saveDraftButton")
+                }
+            } label: {
+                Image(systemName: "ellipsis").font(.headline).frame(width: 36, height: 36).contentShape(Circle())
+            }
+            .disabled(progress != nil)
+            .accessibilityLabel("More")
+            .accessibilityHint("Save as video or photo, or save a draft.")
+            .accessibilityIdentifier("moreExportsButton")
+        }
+        .padding(6)
+        .loomGlass(Capsule())
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge) // a tab bar's labels stop growing, as the system's do
+    }
+
+    /// Claude, all optional: Design (with its brief), Auto-arrange with an instruction and Keep best, and the way to caption
+    /// ideas. Without a key each is dimmed with why beside it and a shortcut to the key sheet.
+    private var magicControls: some View {
+        let off = !hasKey || items.count < 2 || arranging || !loading.isEmpty
+        let needsKey = "Needs a Claude API key, which is optional."
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Claude extras").font(.headline)
+                Spacer(minLength: 4)
+                OptionalTag()
+            }
+            Text("Everything in Liveloom works without this. These extras use Claude, an AI by Anthropic, if you add your own key.")
+                .font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("claudeOptionalNote")
+            Button { showDesign = true } label: {
+                Label("Design with Claude", systemImage: "wand.and.stars").font(.headline).frame(maxWidth: .infinity)
+            }
+            .loomProminent(.loomIndigo)
+            .disabled(off)
+            .accessibilityHint(hasKey ? "Claude designs the layout, looks, captions, title and stickers." : needsKey)
+            .accessibilityIdentifier("designButton")
+            if !hasKey { NeedsKeyNote { showClaudeSettings = true } }
             TextField("Optional instruction, e.g. make the beach video the biggest", text: $instruction)
                 .textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("autoArrangePrompt")
@@ -487,41 +647,44 @@ struct ContentView: View {
             }
             .font(.callout)
             HStack {
-                Button {
-                    Task { await autoArrange() }
-                } label: {
-                    Label("Auto-arrange", systemImage: "sparkles")
-                }
-                .buttonStyle(.bordered)
-                .disabled(!hasKey || items.count < 2 || arranging || !loading.isEmpty)
-                .accessibilityHint(hasKey ? "Claude picks the layout, order and crops." : "Save a Claude API key first, with the sparkles button.")
-                .accessibilityIdentifier("autoArrangeButton")
+                Button { Task { await autoArrange() } } label: { Label("Auto-arrange", systemImage: "sparkles") }
+                    .loomButton()
+                    .disabled(off)
+                    .accessibilityHint(hasKey ? "Claude picks the layout, order and crops." : needsKey)
+                    .accessibilityIdentifier("autoArrangeButton")
                 if arranging { ProgressView().accessibilityLabel("Waiting for Claude") }
-                if let undo, !arranging {
-                    Button("Undo") {
-                        let back = Set((undo.items + designs.entries.flatMap(\.state.items)).map(\.id))
-                        removeFiles(items.filter { !back.contains($0.id) }) // items added since
-                        setItems(undo.items, layout: undo.layout)
-                        free = undo.free
-                        selection = undo.selection
-                        loadedSelection = undo.selection
-                        self.undo = nil
-                        claudeNote = ""
-                    }
-                    .accessibilityIdentifier("autoArrangeUndo")
+                Spacer(minLength: 0)
+                if editable {
+                    Button("Caption ideas", systemImage: "text.bubble") { editing = 0 }
+                        .loomButton()
+                        .disabled(off)
+                        .accessibilityHint(hasKey ? "Opens the first photo's editor, where Suggest writes caption ideas." : needsKey)
+                        .accessibilityIdentifier("captionIdeasButton")
                 }
             }
-            Button { showDesign = true } label: { Label("Design with Claude", systemImage: "sparkles") }
-                .buttonStyle(.bordered)
-                .disabled(!hasKey || items.count < 2 || arranging || !loading.isEmpty)
-                .accessibilityHint(hasKey ? "Claude designs the layout, looks, captions, title and stickers." : "Save a Claude API key first, with the sparkles button.")
-                .accessibilityIdentifier("designButton")
-            if !claudeNote.isEmpty {
-                Text(claudeNote).font(.caption).accessibilityIdentifier("claudeNote")
-            } else if !hasKey {
-                Text("Save a Claude API key (sparkles button) to use Auto-arrange and Design with Claude.").font(.caption).foregroundStyle(.secondary)
-            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            if !hasKey { NeedsKeyNote { showClaudeSettings = true } }
         }
+    }
+
+    /// Back to before the last swap, removal, replacement, pick change or Auto-arrange.
+    private func undoLast() {
+        guard let undo else { return }
+        let back = Set((undo.items + designs.entries.flatMap(\.state.items)).map(\.id))
+        removeFiles(items.filter { !back.contains($0.id) }) // items added since
+        withAnimation(cellSpring) { setItems(undo.items, layout: undo.layout) }
+        free = undo.free
+        selection = undo.selection
+        loadedSelection = undo.selection
+        self.undo = nil
+        claudeNote = ""
+    }
+
+    /// Springs for changes that move the preview's cells; none under Reduce Motion or with many clips playing.
+    private var cellSpring: Animation? {
+        // shortcut: past 4 playing clips the cells jump, so a dozen players aren't re-laid out every frame; tune on device.
+        reduceMotion || (playing && items.filter { proxies[$0.id] != nil }.count > 4) ? nil : .spring(duration: 0.45, bounce: 0.2)
     }
 
     private func autoArrange() async {
@@ -607,7 +770,7 @@ struct ContentView: View {
                         LayoutOutline(rects: template.rects)
                             .frame(width: 44 * min(1, aspect.size.width / aspect.size.height), height: 44)
                             .padding(4)
-                            .background(layout == template && free == nil ? Color.accentColor.opacity(0.3) : .clear, in: .rect(cornerRadius: 6))
+                            .background(layout == template && free == nil ? Color.loomMagenta.opacity(0.45) : .clear, in: .rect(cornerRadius: 6))
                             .overlay(alignment: .topTrailing) { if isSaved { Image(systemName: "star.fill").font(.system(size: 8)) } }
                     }
                     .buttonStyle(.plain)
@@ -641,7 +804,7 @@ struct ContentView: View {
                         FreeOutline(template: FreeTemplate(family, count: items.count, aspect: aspect, titleSpace: style.titleSpace, titleSpaceSize: style.titleSpaceSize))
                             .frame(width: 44 * min(1, aspect.size.width / aspect.size.height), height: 44)
                             .padding(4)
-                            .background(selected ? Color.accentColor.opacity(0.3) : .clear, in: .rect(cornerRadius: 6))
+                            .background(selected ? Color.loomMagenta.opacity(0.45) : .clear, in: .rect(cornerRadius: 6))
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(family.title) template")
@@ -1012,7 +1175,7 @@ struct ClaudeSettings: View {
                         }
                     }
                 } footer: {
-                    Text("When you tap Auto-arrange, Design with Claude or Suggest, small previews of the selected photos, the text you typed and, for Refine, the current design are sent to Anthropic using your API key. Usage is billed to your Anthropic account.")
+                    Text("Optional: Liveloom works fully without a key. When you tap Auto-arrange, Design with Claude or Suggest, small previews of the selected photos, the text you typed and, for Refine, the current design are sent to Anthropic using your API key. Usage is billed to your Anthropic account.")
                 }
                 if !message.isEmpty { Text(message) }
             }
@@ -1020,6 +1183,39 @@ struct ClaudeSettings: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
         }
+    }
+}
+
+/// Why a Claude control is dimmed, beside it, with a shortcut to the key sheet. Claude is optional; the app is complete without it.
+struct NeedsKeyNote: View {
+    let addKey: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Label("Needs a Claude API key — optional. Add one under Claude (the sparkles button).", systemImage: "info.circle")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Button("Add key", action: addKey)
+                .font(.caption.weight(.semibold))
+                .loomButton()
+                .buttonBorderShape(.capsule)
+                .accessibilityHint("Opens the Claude key settings.")
+                .accessibilityIdentifier("claudeAddKeyButton")
+        }
+    }
+}
+
+/// "Optional" on a Claude section's header.
+struct OptionalTag: View {
+    var body: some View {
+        Text("Optional · uses your own Claude key")
+            .font(.caption2.weight(.bold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.white.opacity(0.12), in: Capsule())
     }
 }
 
