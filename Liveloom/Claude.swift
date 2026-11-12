@@ -268,7 +268,7 @@ private let designSchema: [String: Any] = {
         "filter": names([""] + photoEffects.map(filterName)), "brightness": number, "contrast": number, "saturation": number,
         "quarterTurns": ["type": "integer"], "flipped": ["type": "boolean"], "captionText": string,
         "captionPosition": names(Caption.Position.allCases.map(\.rawValue)), "captionSize": names(Caption.Size.allCases.map(\.rawValue)),
-        "captionLook": names(Caption.Look.allCases.map(\.rawValue)), "captionFont": names([""] + Overlay.Font.allCases.map(\.rawValue)),
+        "captionLook": names(Overlay.Background.allCases.map(\.rawValue)), "captionFont": names([""] + Overlay.Font.allCases.map(\.rawValue)),
         "captionColorHex": string, "captionX": number, "captionY": number,
     ])
     let layer = object([
@@ -313,18 +313,28 @@ private func photoCounts(_ f: FreeTemplate.Family) -> String {
 
 private func describe(_ font: Overlay.Font) -> String {
     switch font {
-    case .rounded: "bold rounded sans serif, friendly"
-    case .serif: "semibold serif, editorial"
-    case .condensed: "heavy condensed sans serif, poster-like"
+    case .classic: "bold sans serif, clean and neutral"
+    case .modern: "heavy rounded sans serif, friendly"
+    case .serif: "bold serif, editorial"
+    case .elegant: "high-contrast bold Didone serif, fashion-magazine elegant"
+    case .typewriter: "bold typewriter slab serif, a journal or travel note"
+    case .strong: "extra-bold condensed geometric sans serif, poster-like and loud"
     case .marker: "handwritten marker"
+    case .script: "flowing formal script, for short romantic words"
+    case .retro: "wide engraved capitals (lower case shows as small capitals), vintage"
+    case .mono: "bold monospaced, techy"
     }
 }
 
 private func describe(_ background: Overlay.Background) -> String {
     switch background {
-    case .none: "no box; light text gets a dark shadow and dark text a light glow. Only for text on plain backdrop or in title space"
-    case .dark: "a dark translucent rounded bar behind the text"
-    case .light: "a light translucent rounded bar behind the text"
+    case .plain: "bare text, no effect. Only on a plain backdrop or in title space"
+    case .solid: "an opaque rounded box in colorHex; the text is black or white, whichever reads on it"
+    case .dark: "a dark translucent rounded box behind the text"
+    case .light: "a light translucent rounded box behind the text"
+    case .outline: "hollow letters, only their outline in colorHex. Only on a plain backdrop or in title space"
+    case .neon: "letters in colorHex with a soft glow of the same colour; use a bright colour, best on dark backdrop"
+    case .shadow: "no box; light text gets a dark shadow and dark text a light glow. Only on a plain backdrop or in title space"
     }
 }
 
@@ -346,14 +356,6 @@ private func describe(_ animation: Overlay.Animation) -> String {
     case .slideUp: "fades in while sliding up a little"
     case .pop: "grows from nothing with a small bounce"
     case .typewriter: "text only: types itself out letter by letter"
-    }
-}
-
-private func describe(_ look: Caption.Look) -> String {
-    switch look {
-    case .shadow: "white text with a soft shadow"
-    case .darkBar: "white text on a dark translucent bar"
-    case .lightBar: "black text on a light translucent bar"
     }
 }
 
@@ -433,10 +435,9 @@ private let designSystemPrompt: String = {
     Caption: optional text on the item's own cell. "captionText" is at most 6 words, "" for none. "captionPosition": \
     \(Caption.Position.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")). "captionSize": \
     \(Caption.Size.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")) (small, medium, large, relative to the \
-    cell). "captionLook":
-    \(list(Caption.Look.allCases) { "\($0.rawValue): \(describe($0))" })
+    cell). "captionLook" is one of the text backgrounds below (default "Shadow").
     "captionFont" is "" for the app's semibold sans serif, or one of the overlay fonts below. "captionColorHex" is the \
-    text colour, "" for the look's own (white, or black on the light bar). "captionX" and "captionY" place the caption's \
+    text colour, "" for the look's own (white, or black on the light box). "captionX" and "captionY" place the caption's \
     centre in its cell, each 0 to 1 from the cell's top-left corner; the caption is kept inside the cell, so captionY 0 \
     hugs the top and 1 the bottom. Each position has its preset: \
     \(Caption.Position.allCases.map { "\($0.rawValue) is \($0.point.x), \($0.point.y)" }.joined(separator: "; ")). Use the preset \
@@ -455,7 +456,7 @@ private let designSystemPrompt: String = {
     \(list(Overlay.Background.allCases) { "\($0.rawValue): \(describe($0))" })
     Shapes:
     \(list(Overlay.Shape.allCases) { "\($0.rawValue): \(describe($0))" })
-    Legibility: text over photos must have a background bar ("Dark bar" or "Light bar") or sit in the reserved title \
+    Legibility: text over photos must have a box ("Dark box", "Light box" or "Solid box") or sit in the reserved title \
     space; never place text across two photos; keep text off faces.
     Placement: "place" \(places) centres the overlay across the canvas at that height; with "place" "" its centre is \
     "x", "y" in the unit canvas (0 to 1 each, from the top-left corner). "size" is a fraction of the canvas width from \
@@ -470,7 +471,7 @@ private let designSystemPrompt: String = {
 
     Rules: use every item number exactly once (or exactly K when choosing the best K); at most 8 overlays; captions at \
     most 6 words; title and other overlay texts at most 8 words; no hashtags; emoji stickers are welcome; keep text \
-    off faces; text over photos needs a bar, otherwise put it in title space; never across two photos; prefer legible \
+    off faces; text over photos needs a box, otherwise put it in title space; never across two photos; prefer legible \
     contrast; with many items choose a family whose photos stay large at that count, or a grid.
 
     Follow the user's brief. With a change request you also get the current design (which includes any changes the \
@@ -610,8 +611,8 @@ func applying(_ d: Design, to state: DesignState, aspect: CanvasAspect, keep: In
         item.quarterTurns = min(max(c.quarterTurns, 0), 3)
         item.flipped = c.flipped
         item.caption = Caption(text: limited(c.captionText, words: 6, lines: 2), position: Caption.Position(rawValue: c.captionPosition) ?? .bottom,
-                               size: Caption.Size(rawValue: c.captionSize) ?? .medium, look: Caption.Look(rawValue: c.captionLook) ?? .shadow,
-                               font: Overlay.Font(rawValue: c.captionFont ?? ""), color: safeHex(c.captionColorHex ?? ""))
+                               size: Caption.Size(rawValue: c.captionSize) ?? .medium, look: Overlay.Background(named: c.captionLook) ?? .shadow,
+                               font: Overlay.Font(named: c.captionFont ?? ""), color: safeHex(c.captionColorHex ?? ""))
         // A point off the position's preset is a free position.
         let point = CGPoint(x: clamp(c.captionX ?? .nan, 0...1, item.caption.position.point.x), y: clamp(c.captionY ?? .nan, 0...1, item.caption.position.point.y))
         item.caption.center = point == item.caption.position.point ? nil : point
@@ -624,8 +625,8 @@ func applying(_ d: Design, to state: DesignState, aspect: CanvasAspect, keep: In
         let text = kind == .emoji ? lastEmoji(l.text) ?? "" : kind == .text ? limited(l.text, words: 8, lines: 3) : ""
         guard kind == .shape || !text.isEmpty else { return nil } // nothing to draw
         let animation = Overlay.Animation(rawValue: l.animation) ?? .none
-        return Overlay(kind: kind, text: text, font: Overlay.Font(rawValue: l.font) ?? .rounded, shape: Overlay.Shape(rawValue: l.shape) ?? .heart,
-                       color: safeHex(l.colorHex) ?? "#FFFFFF", background: Overlay.Background(rawValue: l.background) ?? .none,
+        return Overlay(kind: kind, text: text, font: Overlay.Font(named: l.font) ?? .classic, shape: Overlay.Shape(rawValue: l.shape) ?? .heart,
+                       color: safeHex(l.colorHex) ?? "#FFFFFF", background: Overlay.Background(named: l.background) ?? .shadow,
                        center: Overlay.Place(rawValue: l.place).map { CGPoint(x: 0.5, y: Overlay.centerY($0, titleSpace: space, size: spaceSize)) }
                            ?? CGPoint(x: clamp(l.x, 0...1, 0.5), y: clamp(l.y, 0...1, 0.5)),
                        size: clamp(l.size, 0.02...0.6, 0.08), rotation: l.rotation.isFinite ? remainder(l.rotation, 360) : 0,
@@ -636,7 +637,7 @@ func applying(_ d: Design, to state: DesignState, aspect: CanvasAspect, keep: In
     let safe = designed.map { o in
         var o = o
         let c = CGPoint(x: o.center.x * aspect.size.width, y: o.center.y * aspect.size.height)
-        if o.kind == .text, o.background == .none, photos.contains(where: { $0.contains(c) }) { o.background = o.isLight ? .dark : .light }
+        if o.kind == .text, [.plain, .shadow, .outline].contains(o.background), photos.contains(where: { $0.contains(c) }) { o.background = o.isLight ? .dark : .light }
         return o
     }
     out.overlays = Array(safe.prefix(8)) + state.overlays.filter { $0.byClaude != true }

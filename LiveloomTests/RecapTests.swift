@@ -9,7 +9,7 @@ final class RecapTests: XCTestCase {
         }
         XCTAssertEqual(Recap.captions(count: 12).map(\.text), ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"])
         XCTAssertEqual(Recap.captions(count: 5).map(\.text), ["Jan", "Feb", "Mar", "Apr", "May"], "fewer picks: months in order")
-        XCTAssertTrue(Recap.captions(count: 12).allSatisfy { $0.position == .bottom && $0.size == .small && $0.look == .lightBar })
+        XCTAssertTrue(Recap.captions(count: 12).allSatisfy { $0.position == .bottom && $0.size == .small && $0.look == .light })
         let title = Recap.title(year: 2026, titleSpaceSize: TitleSpace.defaultSize)
         XCTAssertEqual(title.text, "2026")
         XCTAssertEqual(title.kind, .text)

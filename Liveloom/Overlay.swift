@@ -4,8 +4,48 @@ import SwiftUI
 /// Every property is a plain value or a small named set, so it round-trips through JSON (drafts, and later Claude).
 struct Overlay: Codable, Equatable, Identifiable {
     enum Kind: String, Codable { case text, emoji, shape }
-    enum Font: String, Codable, CaseIterable { case rounded = "Rounded", serif = "Serif", condensed = "Condensed", marker = "Marker" }
-    enum Background: String, Codable, CaseIterable { case none = "None", dark = "Dark bar", light = "Light bar" }
+    /// Text fonts, all shipped with iOS (`postScript` nil is the system font); older drafts' names decode to the closest.
+    enum Font: String, Codable, CaseIterable {
+        case classic = "Classic", modern = "Modern", serif = "Serif", elegant = "Elegant", typewriter = "Typewriter"
+        case strong = "Strong", marker = "Marker", script = "Script", retro = "Retro", mono = "Mono"
+
+        var postScript: String? {
+            switch self {
+            case .classic, .modern, .serif: nil
+            case .elegant: "Didot-Bold"
+            case .typewriter: "AmericanTypewriter-Bold"
+            case .strong: "Futura-CondensedExtraBold"
+            case .marker: "MarkerFelt-Wide"
+            case .script: "SnellRoundhand-Black"
+            case .retro: "Copperplate-Bold"
+            case .mono: "Menlo-Bold"
+            }
+        }
+
+        init?(named name: String) {
+            guard let f = Font(rawValue: name) ?? ["Rounded": .modern, "Condensed": .strong, "Handwritten": .marker][name] else { return nil }
+            self = f
+        }
+        init(from decoder: Decoder) throws { self = try decodeNamed(decoder, Font.init(named:)) }
+    }
+    /// The text style (overlays and captions). Older names decode too: "None" was the shadowed text, the bars are the
+    /// translucent boxes.
+    enum Background: String, Codable, CaseIterable {
+        case plain = "Plain", solid = "Solid box", dark = "Dark box", light = "Light box", outline = "Outline", neon = "Neon", shadow = "Shadow"
+
+        var isBox: Bool { self == .solid || self == .dark || self == .light }
+
+        init?(named name: String) {
+            guard let b = Background(rawValue: name) ?? ["None": .shadow, "Dark bar": .dark, "Light bar": .light][name] else { return nil }
+            self = b
+        }
+        init(from decoder: Decoder) throws { self = try decodeNamed(decoder, Background.init(named:)) }
+    }
+    enum Align: String, Codable, CaseIterable {
+        case left = "Left", center = "Centre", right = "Right"
+        var text: NSTextAlignment { self == .left ? .left : self == .center ? .center : .right }
+        var symbol: String { self == .left ? "text.alignleft" : self == .center ? "text.aligncenter" : "text.alignright" }
+    }
     enum Shape: String, Codable, CaseIterable { case heart, star, arrow, bubble, sparkle, tape }
     enum Place: String, Codable, CaseIterable { case header = "Header", middle = "Middle", footer = "Footer" }
     /// How it enters at the start of the clip; typewriter is for text only.
@@ -13,16 +53,20 @@ struct Overlay: Codable, Equatable, Identifiable {
 
     var id = UUID()
     var kind = Kind.text
-    var text = "" // the text (up to 3 lines), or the emoji
-    var font = Font.rounded
+    var text = "" // the text (up to 4 lines), or the emoji
+    var font = Font.classic
     var shape = Shape.heart
     var color = "#FFFFFF" // sRGB hex: the text colour or the shape's fill
-    var background = Background.none
+    var background = Background.shadow // text only: its style
     var center = CGPoint(x: 0.5, y: 0.5) // in the unit canvas, top-left origin
     var size: CGFloat = 0.08 // text and emoji: font size; shapes: width; as a fraction of the canvas width
     var rotation: Double = 0 // degrees, clockwise
     var animation = Animation.none
     var byClaude: Bool? // placed by Design with Claude and not edited since (the next design replaces it); nil in older drafts
+    var align: Align? // text lines; nil (and older drafts) is centred
+
+    /// Text with nothing typed: closing the text panel removes it.
+    var isBlank: Bool { kind == .text && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     /// Seconds the entrance takes: 0.6, or for typewriter 0.06 per character up to 1.2.
     var animationLength: Double {
@@ -54,11 +98,72 @@ struct Overlay: Codable, Equatable, Identifiable {
         return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.5
     }
 
+    /// The text panel's swatches: white, black and a bright palette.
+    static let swatches = [("White", "#FFFFFF"), ("Black", "#000000"), ("Red", "#FF3B30"), ("Orange", "#FF9500"), ("Yellow", "#FFD60A"),
+                           ("Green", "#34C759"), ("Teal", "#00C7BE"), ("Cyan", "#64D2FF"), ("Blue", "#0A84FF"), ("Indigo", "#5E5CE6"),
+                           ("Purple", "#BF5AF2"), ("Pink", "#FF2D55")].map { (name: $0.0, hex: $0.1) }
+
     static func hex(_ color: CGColor) -> String {
         let c = color.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil)?.components ?? [1, 1, 1]
         let rgb = c.count >= 3 ? Array(c.prefix(3)) : [c[0], c[0], c[0]]
         return "#" + rgb.map { String(format: "%02X", Int((min(max($0, 0), 1) * 255).rounded())) }.joined()
     }
+}
+
+/// Decodes a name with `named`, which also accepts older names.
+private func decodeNamed<T>(_ decoder: Decoder, _ named: (String) -> T?) throws -> T {
+    let container = try decoder.singleValueContainer(), name = try container.decode(String.self)
+    guard let value = named(name) else { throw DecodingError.dataCorruptedError(in: container, debugDescription: "Unknown name \(name)") }
+    return value
+}
+
+/// `text` in `font` and `style`, the one drawing of overlay text and captions: its size (the box with one, else the text)
+/// at most `width` wide and `lines` lines tall, and a draw call putting its top-left at a point. Glows and shadows spill
+/// past the size. `hex` is the text colour, or the solid box's (its text then black or white, whichever reads).
+func styledText(_ text: String, font: UIFont, hex: String, style: Overlay.Background, align: Overlay.Align, width: CGFloat, lines: Int)
+    -> (size: CGSize, draw: (CGPoint) -> Void)? {
+    let ink = Overlay(color: hex), s = font.pointSize, inset = style.isBox ? s * 0.35 : 0
+    guard !text.isEmpty, width - 2 * inset >= 1 else { return nil }
+    let paragraph = NSMutableParagraphStyle()
+    paragraph.alignment = align.text
+    paragraph.lineBreakMode = .byTruncatingTail
+    var attributes: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph,
+                                                     .foregroundColor: style == .solid ? (ink.isLight ? UIColor.black : .white) : ink.uiColor]
+    var passes = 1 // a soft shadow or glow drawn again is denser
+    switch style {
+    case .shadow: // strong enough to read over a busy photo: a dark shadow under light text, a light glow round dark text
+        let shadow = NSShadow()
+        shadow.shadowColor = ink.isLight ? UIColor.black.withAlphaComponent(0.8) : UIColor.white.withAlphaComponent(0.9)
+        shadow.shadowBlurRadius = s * 0.15
+        shadow.shadowOffset = ink.isLight ? CGSize(width: 0, height: s * 0.03) : .zero
+        attributes[.shadow] = shadow
+        passes = 2
+    case .neon:
+        let glow = NSShadow()
+        glow.shadowColor = ink.uiColor
+        glow.shadowBlurRadius = s * 0.35
+        attributes[.shadow] = glow
+        passes = 3
+    case .outline: // hollow letters: a positive width strokes without filling
+        attributes[.strokeColor] = ink.uiColor
+        attributes[.strokeWidth] = 6
+    case .plain, .solid, .dark, .light: break
+    }
+    let string = NSAttributedString(string: text, attributes: attributes)
+    let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
+    let room = CGSize(width: width - 2 * inset, height: ceil(font.lineHeight * CGFloat(lines)) + 1)
+    let measured = string.boundingRect(with: room, options: options, context: nil)
+    let textSize = CGSize(width: ceil(min(measured.width, room.width)), height: ceil(min(measured.height, room.height)))
+    let box = CGSize(width: textSize.width + 2 * inset, height: textSize.height + inset)
+    return (box, { origin in
+        if style.isBox {
+            (style == .solid ? ink.uiColor : style == .dark ? UIColor.black.withAlphaComponent(0.6) : UIColor.white.withAlphaComponent(0.85)).setFill()
+            UIBezierPath(roundedRect: CGRect(origin: origin, size: box), cornerRadius: s * 0.3).fill()
+        }
+        for _ in 0..<passes {
+            string.draw(with: CGRect(x: origin.x + inset, y: origin.y + inset / 2, width: textSize.width, height: room.height), options: options, context: nil)
+        }
+    })
 }
 
 /// The overlay's drawing, unrotated, centred on the origin, for a canvas `width` pixels wide: its size and a draw call.
@@ -68,39 +173,11 @@ private func overlayContent(_ o: Overlay, width: CGFloat, shown: Int? = nil) -> 
     switch o.kind {
     case .text, .emoji:
         let text = String(o.text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(shown ?? .max))
-        guard !text.isEmpty, s >= 1 else { return nil }
-        let font = o.kind == .emoji ? UIFont.systemFont(ofSize: s) : textFont(o.font, size: s)
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .center
-        paragraph.lineBreakMode = .byTruncatingTail
-        var attributes: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph, .foregroundColor: o.uiColor]
-        // Bare text gets a halo strong enough to read over a busy photo: a dark shadow under light text, a light glow round
-        // dark text, drawn twice (below) so it is dense.
-        let halo = o.kind == .text && o.background == .none
-        if halo {
-            let shadow = NSShadow()
-            shadow.shadowColor = o.isLight ? UIColor.black.withAlphaComponent(0.8) : UIColor.white.withAlphaComponent(0.9)
-            shadow.shadowBlurRadius = s * 0.15
-            shadow.shadowOffset = o.isLight ? CGSize(width: 0, height: s * 0.03) : .zero
-            attributes[.shadow] = shadow
-        }
-        let string = NSAttributedString(string: text, attributes: attributes)
-        let options: NSStringDrawingOptions = [.usesLineFragmentOrigin, .truncatesLastVisibleLine]
-        let room = CGSize(width: width * 0.9, height: ceil(font.lineHeight * 3) + 1)
-        let measured = string.boundingRect(with: room, options: options, context: nil)
-        let textSize = CGSize(width: ceil(min(measured.width, room.width)), height: ceil(min(measured.height, room.height)))
-        let inset = o.kind == .text && o.background != .none ? s * 0.35 : 0
-        let box = CGSize(width: textSize.width + 2 * inset, height: textSize.height + inset)
-        return (box, {
-            let rect = CGRect(x: -box.width / 2, y: -box.height / 2, width: box.width, height: box.height)
-            if inset > 0 {
-                (o.background == .dark ? UIColor.black.withAlphaComponent(0.6) : UIColor.white.withAlphaComponent(0.85)).setFill()
-                UIBezierPath(roundedRect: rect, cornerRadius: s * 0.3).fill()
-            }
-            for _ in 0..<(halo ? 2 : 1) {
-                string.draw(with: CGRect(x: rect.minX + inset, y: rect.minY + inset / 2, width: textSize.width, height: room.height), options: options, context: nil)
-            }
-        })
+        guard s >= 1, let t = styledText(text, font: o.kind == .emoji ? UIFont.systemFont(ofSize: s) : textFont(o.font, size: s), hex: o.color,
+                                         style: o.kind == .emoji ? .plain : o.background, align: o.align ?? .center, width: width * 0.9,
+                                         lines: o.kind == .emoji ? 1 : 4)
+        else { return nil }
+        return (t.size, { t.draw(CGPoint(x: -t.size.width / 2, y: -t.size.height / 2)) })
     case .shape:
         guard s >= 1 else { return nil }
         let aspect: CGFloat = o.shape == .tape ? 0.32 : o.shape == .arrow ? 0.6 : o.shape == .bubble ? 0.8 : 1
@@ -117,10 +194,10 @@ private func overlayContent(_ o: Overlay, width: CGFloat, shown: Int? = nil) -> 
 /// Font `f` at `s` points (or pixels); overlay text and captions share these.
 func textFont(_ f: Overlay.Font, size s: CGFloat) -> UIFont {
     switch f {
-    case .rounded: UIFont.systemFont(ofSize: s, weight: .bold).withDesign(.rounded)
-    case .serif: UIFont.systemFont(ofSize: s, weight: .semibold).withDesign(.serif)
-    case .condensed: .systemFont(ofSize: s, weight: .heavy, width: .condensed)
-    case .marker: UIFont(name: "MarkerFelt-Wide", size: s) ?? .systemFont(ofSize: s, weight: .bold)
+    case .classic: .systemFont(ofSize: s, weight: .bold)
+    case .modern: UIFont.systemFont(ofSize: s, weight: .heavy).withDesign(.rounded)
+    case .serif: UIFont.systemFont(ofSize: s, weight: .bold).withDesign(.serif)
+    default: UIFont(name: f.postScript!, size: s) ?? .systemFont(ofSize: s, weight: .bold) // every name is checked by a test
     }
 }
 
@@ -385,8 +462,8 @@ private struct AnimationRow: View {
     }
 }
 
-/// The compact panel under the collage preview for an overlay's text or a cell's caption: text, font, colour, size,
-/// look and place (overlays also their entrance). Every change shows on the preview above at once.
+/// The compact panel under the collage preview for an overlay's text or a cell's caption: text, font, style, alignment,
+/// colour, size and place (overlays also their entrance). Every change shows on the preview above at once.
 struct TextPanel: View {
     enum Target { case overlay(Binding<Overlay>), caption(Binding<Caption>) }
     let target: Target
@@ -394,9 +471,10 @@ struct TextPanel: View {
     var play: () -> Void = {}
     let delete: () -> Void
     let done: () -> Void
+    @FocusState private var typing: Bool
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 8) {
             HStack {
                 Button("Delete", systemImage: "trash", role: .destructive, action: delete)
                     .labelStyle(.iconOnly)
@@ -406,21 +484,33 @@ struct TextPanel: View {
                 Spacer()
                 Button("Done", action: done).bold().accessibilityIdentifier("textPanelDone")
             }
-            TextField(isCaption ? "Caption" : "Text", text: text, axis: .vertical)
-                .lineLimit(1...3)
+            TextField("Type something", text: text, axis: .vertical)
+                .lineLimit(1...4)
+                .focused($typing)
                 .textFieldStyle(.roundedBorder)
                 .accessibilityIdentifier("textPanelText")
-            HStack {
-                Picker("Font", selection: font) {
-                    if isCaption { Text("Default").tag(Overlay.Font?.none) }
-                    ForEach(Overlay.Font.allCases, id: \.self) { Text($0.rawValue).tag(Overlay.Font?.some($0)) }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    if isCaption { chip("Default", font: .system(size: 16, weight: .semibold), selected: font.wrappedValue == nil) { font.wrappedValue = nil } }
+                    ForEach(Overlay.Font.allCases, id: \.self) { f in
+                        chip(f.rawValue, font: SwiftUI.Font(textFont(f, size: 16) as CTFont), selected: font.wrappedValue == f) { font.wrappedValue = f }
+                    }
                 }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("textPanelFont")
-                ColorPicker("Colour", selection: Binding(get: { cgColor(hex: color.wrappedValue) }, set: { color.wrappedValue = Overlay.hex($0) }),
-                            supportsOpacity: false)
-                    .labelsHidden()
-                    .accessibilityIdentifier("textPanelColor")
+            }
+            .accessibilityIdentifier("textPanelFont")
+            HStack(spacing: 12) {
+                Button { style.wrappedValue = style.wrappedValue.next } label: { stylePreview }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Next style")
+                    .accessibilityValue(style.wrappedValue.rawValue)
+                    .accessibilityIdentifier("textPanelStyleCycle")
+                Picker("Style", selection: style) { ForEach(Overlay.Background.allCases, id: \.self) { Text($0.rawValue) } }
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("textPanelStyle")
+                Button("Alignment", systemImage: align.wrappedValue.symbol) { align.wrappedValue = align.wrappedValue.next }
+                    .labelStyle(.iconOnly)
+                    .accessibilityValue(align.wrappedValue.rawValue)
+                    .accessibilityIdentifier("textPanelAlign")
                 switch target {
                 case .overlay(let o):
                     Slider(value: o.size, in: 0.02...0.6).accessibilityLabel("Size").accessibilityIdentifier("textPanelSize")
@@ -429,21 +519,40 @@ struct TextPanel: View {
                         .pickerStyle(.segmented).accessibilityIdentifier("textPanelSize")
                 }
             }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Overlay.swatches, id: \.hex) { swatch in
+                        let selected = color.wrappedValue == swatch.hex
+                        Button { color.wrappedValue = swatch.hex } label: {
+                            Circle().fill(Color(cgColor: cgColor(hex: swatch.hex))).frame(width: 28, height: 28)
+                                .overlay { Circle().strokeBorder(selected ? Color.accentColor : .white.opacity(0.5), lineWidth: selected ? 3 : 1) }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(swatch.name)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityIdentifier("textPanelSwatch-\(swatch.name)")
+                    }
+                    ColorPicker("Colour", selection: Binding(get: { cgColor(hex: color.wrappedValue) }, set: { color.wrappedValue = Overlay.hex($0) }),
+                                supportsOpacity: false)
+                        .labelsHidden()
+                        .accessibilityIdentifier("textPanelColor")
+                }
+                .padding(.vertical, 2)
+            }
             switch target {
             case .overlay(let o):
-                Picker("Background", selection: o.background) { ForEach(Overlay.Background.allCases, id: \.self) { Text($0.rawValue) } }
-                    .pickerStyle(.segmented).accessibilityIdentifier("textPanelLook")
-                HStack {
+                let places = HStack {
                     ForEach(Overlay.Place.allCases, id: \.self) { p in
                         Button(p.rawValue) { o.wrappedValue.center = CGPoint(x: 0.5, y: centerY(p)) }.accessibilityIdentifier("textPanel\(p.rawValue)")
                     }
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                AnimationRow(overlay: o, play: play).frame(maxWidth: .infinity, alignment: .leading)
+                ViewThatFits(in: .horizontal) { // one row where it fits, so the collage above keeps its room
+                    HStack { places; Spacer(minLength: 0); AnimationRow(overlay: o, play: play).fixedSize() }
+                    VStack(spacing: 8) { places; AnimationRow(overlay: o, play: play).frame(maxWidth: .infinity, alignment: .leading) }
+                }
             case .caption(let c):
-                Picker("Look", selection: c.look) { ForEach(Caption.Look.allCases, id: \.self) { Text($0.rawValue) } }
-                    .pickerStyle(.segmented).accessibilityIdentifier("textPanelLook")
                 // A preset replaces a position dragged in Adjust mode.
                 Picker("Position", selection: Binding(get: { c.wrappedValue.position }, set: { c.wrappedValue.position = $0; c.wrappedValue.center = nil })) {
                     ForEach(Caption.Position.allCases, id: \.self) { Text($0.rawValue) }
@@ -456,14 +565,36 @@ struct TextPanel: View {
         .background(.bar)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("textPanel")
+        .onAppear { if text.wrappedValue.isEmpty { typing = true } } // just added: type at once
     }
 
     private var isCaption: Bool { if case .caption = target { true } else { false } }
 
+    /// A font's name drawn in that font.
+    private func chip(_ name: String, font: SwiftUI.Font, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(name).font(font).lineLimit(1).fixedSize()
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(selected ? Color.accentColor.opacity(0.45) : Color.secondary.opacity(0.18), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("textPanelFont-\(name)")
+    }
+
+    /// "Aa" in the current font, colour and style, drawn by the overlay renderer.
+    @ViewBuilder private var stylePreview: some View {
+        let aa = Overlay(kind: .text, text: "Aa", font: font.wrappedValue ?? .classic, color: color.wrappedValue, background: style.wrappedValue, size: 0.4)
+        if let image = overlayImage([aa], size: CGSize(width: 88, height: 88)) {
+            Image(decorative: image, scale: 2).frame(width: 44, height: 44).background(.black.opacity(0.25), in: .rect(cornerRadius: 8))
+        }
+    }
+
     private var text: Binding<String> {
-        switch target {
-        case .overlay(let o): Binding(get: { o.wrappedValue.text }, set: { o.wrappedValue.text = String($0.split(separator: "\n", omittingEmptySubsequences: false).prefix(3).joined(separator: "\n")) })
-        case .caption(let c): c.text
+        let lines = { (t: String) in String(t.split(separator: "\n", omittingEmptySubsequences: false).prefix(4).joined(separator: "\n")) }
+        return switch target {
+        case .overlay(let o): Binding(get: { o.wrappedValue.text }, set: { o.wrappedValue.text = lines($0) })
+        case .caption(let c): Binding(get: { c.wrappedValue.text }, set: { c.wrappedValue.text = lines($0) })
         }
     }
 
@@ -474,10 +605,29 @@ struct TextPanel: View {
         }
     }
 
+    private var style: Binding<Overlay.Background> {
+        switch target {
+        case .overlay(let o): o.background
+        case .caption(let c): c.look
+        }
+    }
+
+    private var align: Binding<Overlay.Align> {
+        switch target {
+        case .overlay(let o): Binding(get: { o.wrappedValue.align ?? .center }, set: { o.wrappedValue.align = $0 })
+        case .caption(let c): Binding(get: { c.wrappedValue.align ?? .center }, set: { c.wrappedValue.align = $0 })
+        }
+    }
+
     private var color: Binding<String> {
         switch target {
         case .overlay(let o): o.color
         case .caption(let c): Binding(get: { c.wrappedValue.hex }, set: { c.wrappedValue.color = $0 })
         }
     }
+}
+
+private extension CaseIterable where Self: Equatable, AllCases == [Self] {
+    /// The case after this one, wrapping round: what a cycle button steps to.
+    var next: Self { Self.allCases[(Self.allCases.firstIndex(of: self)! + 1) % Self.allCases.count] }
 }

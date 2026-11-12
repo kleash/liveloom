@@ -25,12 +25,12 @@ enum Recap {
 
     /// Month captions for the first `count` cells (at most 12): small, at the bottom, on a light bar.
     static func captions(count: Int) -> [Caption] {
-        months.prefix(count).map { Caption(text: $0, position: .bottom, size: .small, look: .lightBar) }
+        months.prefix(count).map { Caption(text: $0, position: .bottom, size: .small, look: .light) }
     }
 
     /// The year, centred in the header band of a title space `size` tall.
     static func title(year: Int, titleSpaceSize: CGFloat) -> Overlay {
-        Overlay(kind: .text, text: String(year), font: .rounded, center: CGPoint(x: 0.5, y: Overlay.centerY(.header, titleSpace: .header, size: titleSpaceSize)),
+        Overlay(kind: .text, text: String(year), font: .modern, center: CGPoint(x: 0.5, y: Overlay.centerY(.header, titleSpace: .header, size: titleSpaceSize)),
                 size: 0.08)
     }
 }

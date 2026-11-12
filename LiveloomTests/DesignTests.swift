@@ -43,13 +43,13 @@ final class DesignTests: XCTestCase {
     }
 
     private func layer(_ kind: String, _ text: String, place: String = "", shape: String = "", animation: String = "Pop") -> String {
-        ##"{"kind":"\##(kind)","text":"\##(text)","font":"Serif","colorHex":"#FFD60A","background":"None","place":"\##(place)","x":0.3,"y":0.4,"size":0.1,"rotation":-6,"animation":"\##(animation)","shape":"\##(shape)"}"##
+        ##"{"kind":"\##(kind)","text":"\##(text)","font":"Serif","colorHex":"#FFD60A","background":"Shadow","place":"\##(place)","x":0.3,"y":0.4,"size":0.1,"rotation":-6,"animation":"\##(animation)","shape":"\##(shape)"}"##
     }
 
     /// Three items as a grid (rows: one wide band over two cells), item order 2, 0, 1, with a title, an emoji and a star.
     private var gridDesign: String {
         #"{"layoutKind":"grid","grid":{"axis":"rows","bands":[{"weight":2,"cells":[{"weight":1}]},{"weight":1,"cells":[{"weight":1},{"weight":3}]}]},"family":"","items":["#
-            + #"{"item":2,"zoom":1.5,"offsetX":-0.5,"offsetY":0.25,"filter":"Noir","brightness":0.1,"contrast":1.2,"saturation":0.8,"quarterTurns":1,"flipped":true,"captionText":"Golden hour","captionPosition":"Top","captionSize":"L","captionLook":"Dark bar","captionFont":"Marker","captionColorHex":"ffd60a","captionX":0.3,"captionY":0.2},"#
+            + #"{"item":2,"zoom":1.5,"offsetX":-0.5,"offsetY":0.25,"filter":"Noir","brightness":0.1,"contrast":1.2,"saturation":0.8,"quarterTurns":1,"flipped":true,"captionText":"Golden hour","captionPosition":"Top","captionSize":"L","captionLook":"Dark box","captionFont":"Marker","captionColorHex":"ffd60a","captionX":0.3,"captionY":0.2},"#
             + item(0) + "," + item(1, filter: "Instant") + "],"
             + #""overlays":["# + layer("text", "Summer days", place: "Footer", animation: "Typewriter") + "," + layer("emoji", "🌞") + "," + layer("shape", "", shape: "star") + "],"
             + ##""backgroundHex":"#fdf0e0","gradientHex":"","spacing":6,"corners":12,"explanation":"The beach leads.","titleSpace":"none","titleSpaceSize":0.09}"##
@@ -98,7 +98,7 @@ final class DesignTests: XCTestCase {
         let system = try XCTUnwrap(body["system"] as? String)
         var names = FreeTemplate.Family.allCases.map(\.rawValue) + Overlay.Font.allCases.map(\.rawValue) + Overlay.Animation.allCases.map(\.rawValue)
         names += Overlay.Shape.allCases.map(\.rawValue) + photoEffects.map { String($0.dropFirst("CIPhotoEffect".count)) }
-        names += Caption.Look.allCases.map(\.rawValue) + Caption.Position.allCases.map(\.rawValue) + Overlay.Background.allCases.map(\.rawValue)
+        names += Caption.Position.allCases.map(\.rawValue) + Overlay.Background.allCases.map(\.rawValue)
         names += Overlay.Place.allCases.map(\.rawValue)
         for name in names { XCTAssertTrue(system.contains(name), "system prompt lacks \(name)") }
         for family in FreeTemplate.Family.allCases { XCTAssertTrue(system.contains(family.background[0]), "\(family) backdrop") }
@@ -208,7 +208,7 @@ final class DesignTests: XCTestCase {
         XCTAssertEqual(first.quarterTurns, 1)
         XCTAssertTrue(first.flipped)
         XCTAssertNotNil(first.preview, "the cell shows the new look")
-        XCTAssertEqual(first.caption, Caption(text: "Golden hour", position: .top, size: .large, look: .darkBar, font: .marker, color: "#FFD60A",
+        XCTAssertEqual(first.caption, Caption(text: "Golden hour", position: .top, size: .large, look: .dark, font: .marker, color: "#FFD60A",
                                               center: CGPoint(x: 0.3, y: 0.2)))
         XCTAssertNil(out.items[1].caption.center, "the preset's point is the preset")
         XCTAssertEqual(out.items[2].filter, "CIPhotoEffectInstant")
@@ -264,7 +264,7 @@ final class DesignTests: XCTestCase {
         s.layout = Layout(bandsAreRows: false, bands: [.init(weight: 2, cells: [1]), .init(weight: 1, cells: [1, 3])])
         s.items[0].zoom = 1.5; s.items[0].offset = CGPoint(x: 0.25, y: -0.5); s.items[0].filter = "CIPhotoEffectChrome"
         s.items[1].brightness = -0.2; s.items[1].contrast = 1.3; s.items[1].saturation = 0.4; s.items[1].quarterTurns = 3; s.items[1].flipped = true
-        s.items[2].caption = Caption(text: "Hello you", position: .middle, size: .small, look: .lightBar)
+        s.items[2].caption = Caption(text: "Hello you", position: .middle, size: .small, look: .light)
         s.style = CollageStyle(spacing: 7, cornerRadius: 20, background: cgColor(hex: "#336699"))
         s.overlays = [Overlay(kind: .text, text: "Day one\nat the beach", font: .marker, color: "#FFD60A", background: .dark,
                               center: CGPoint(x: 0.4, y: 0.2), size: 0.1, rotation: 8, animation: .slideUp, byClaude: true),
@@ -323,7 +323,7 @@ final class DesignTests: XCTestCase {
         d.grid.bands[0].weight = -3
         d.items[0] = Design.Item(item: 2, zoom: 9, offsetX: 4, offsetY: -7, filter: "Sepia", brightness: 3, contrast: 0, saturation: -1, quarterTurns: 7,
                                  flipped: false, captionText: "  one two three four five six seven eight  ", captionPosition: "Left",
-                                 captionSize: "XL", captionLook: "Neon", captionFont: "Comic", captionColorHex: "red", captionX: 7, captionY: -2)
+                                 captionSize: "XL", captionLook: "Glow", captionFont: "Comic", captionColorHex: "red", captionX: 7, captionY: -2)
         d.items[1].zoom = 0.2
         d.overlays[0] = Design.Layer(kind: "gif", text: "one two three four five six seven eight nine ten", font: "Comic", colorHex: "red",
                                      background: "Glass", place: "Corner", x: 2, y: -1, size: 5, rotation: 400, animation: "Spin", shape: "moon")
@@ -349,9 +349,9 @@ final class DesignTests: XCTestCase {
         let text = out.overlays[0]
         XCTAssertEqual(text.kind, .text)
         XCTAssertEqual(text.text, "one two three four five six seven eight")
-        XCTAssertEqual(text.font, .rounded)
+        XCTAssertEqual(text.font, .classic)
         XCTAssertEqual(text.color, "#FFFFFF")
-        XCTAssertEqual(text.background, .none)
+        XCTAssertEqual(text.background, .shadow)
         XCTAssertEqual(text.center, CGPoint(x: 1, y: 0))
         XCTAssertEqual(text.size, 0.6)
         XCTAssertEqual(text.rotation, 40)
@@ -374,7 +374,7 @@ final class DesignTests: XCTestCase {
     func testTitleSpaceIsDescribedAndApplied() throws {
         let body = try body(try designRequest(try state(8), aspect: .story, brief: "", apiKey: key))
         let system = try XCTUnwrap(body["system"] as? String)
-        for phrase in ["\"titleSpace\"", "reserve title space", "text over photos must have a background bar", "never place text across two photos",
+        for phrase in ["\"titleSpace\"", "reserve title space", "text over photos must have a box", "never place text across two photos",
                        "keep text off faces"] {
             XCTAssertTrue(system.contains(phrase), phrase)
         }
@@ -398,7 +398,7 @@ final class DesignTests: XCTestCase {
         XCTAssertEqual(out.free?.cells, FreeTemplate(.polaroidScatter, count: 3, aspect: .portrait, titleSpace: .header).cells)
         let title = try XCTUnwrap(out.overlays.first)
         XCTAssertEqual(title.center.y, TitleSpace.defaultSize / 2, accuracy: 1e-9, "no size given: the default band")
-        XCTAssertEqual(title.background, .none, "text in title space needs no bar")
+        XCTAssertEqual(title.background, .shadow, "text in title space needs no bar")
         let canvas = CanvasAspect.portrait.size, box = overlaySize(title, width: canvas.width)
         let text = CGRect(x: title.center.x * canvas.width - box.width / 2, y: title.center.y * canvas.height - box.height / 2, width: box.width, height: box.height)
         for p in placedCells(.free(try XCTUnwrap(out.free)), in: canvas, style: out.style) {
@@ -441,6 +441,22 @@ final class DesignTests: XCTestCase {
     }
 
     /// Bare text centred on a photo gets a bar (dark for light text, light for dark text); on backdrop it stays bare.
+    /// A design using the older font and background names (an earlier answer, or a Refine of one) applies the new ones.
+    func testOlderFontAndStyleNamesStillApply() throws {
+        var d = try decode(gridDesign)
+        d.overlays[0].font = "Rounded"
+        d.overlays[0].background = "Light bar"
+        d.items[0].captionLook = "Dark bar"
+        d.items[0].captionFont = "Condensed"
+        d.items[1].captionLook = "Neon"
+        let out = try applying(d, to: try state(3), aspect: .story)
+        XCTAssertEqual(out.overlays[0].font, .modern)
+        XCTAssertEqual(out.overlays[0].background, .light)
+        XCTAssertEqual(out.items[0].caption.look, .dark)
+        XCTAssertEqual(out.items[0].caption.font, .strong)
+        XCTAssertEqual(out.items[1].caption.look, .neon)
+    }
+
     func testBareTextOnAPhotoGetsABar() throws {
         var d = try decode(gridDesign)
         let bare = { (hex: String, y: Double) in
@@ -451,7 +467,7 @@ final class DesignTests: XCTestCase {
         d.overlays[3].background = "Light bar" // a bar Claude chose is kept
         d.titleSpace = "header"
         let out = try applying(d, to: try state(3), aspect: .story)
-        XCTAssertEqual(out.overlays.map(\.background), [.dark, .light, .none, .light])
+        XCTAssertEqual(out.overlays.map(\.background), [.dark, .light, .shadow, .light])
     }
 
     func testFailuresMapToMessagesWithoutTheKey() async throws {

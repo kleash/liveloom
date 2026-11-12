@@ -273,7 +273,8 @@ struct ContentView: View {
                 TextPanel(target: .overlay(Binding(get: { overlays.first { $0.id == id } ?? Overlay() }, set: { o in
                     if let k = overlays.firstIndex(where: { $0.id == id }) { overlays[k] = o; overlays[k].byClaude = nil }
                 })), centerY: { Overlay.centerY($0, titleSpace: style.titleSpace, size: style.titleSpaceSize) }, play: { overlayPlay = Date() },
-                          delete: { overlays.removeAll { $0.id == id }; editingText = nil }, done: { editingText = nil })
+                          delete: { overlays.removeAll { $0.id == id }; editingText = nil },
+                          done: { overlays.removeAll { $0.id == id && $0.isBlank }; editingText = nil }) // nothing typed: no stray text
             case .caption(let id):
                 TextPanel(target: .caption(Binding(get: { items.first { $0.id == id }?.caption ?? Caption() }, set: { c in
                     if let k = items.firstIndex(where: { $0.id == id }) { items[k].caption = c }
@@ -618,7 +619,7 @@ struct ContentView: View {
             }
         case .text:
             HStack(spacing: 10) {
-                addTile("Text", "textformat") { addOverlay(Overlay(kind: .text, text: "Your text", size: 0.08)) }
+                addTile("Text", "textformat") { addOverlay(Overlay(kind: .text, size: 0.08)) }
                 addTile("Emoji", "face.smiling") { addOverlay(Overlay(kind: .emoji, text: "😍", size: 0.15)) }
                 addTile("Shape", "heart") { addOverlay(Overlay(kind: .shape, color: "#FF375F", size: 0.2)) }
             }
