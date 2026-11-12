@@ -513,7 +513,9 @@ private struct AnimationRow: View {
         HStack {
             // Not $overlay.animation: that's Binding's own animation(_:).
             Picker("Animation", selection: Binding(get: { overlay.animation }, set: { overlay.animation = $0 })) {
-                ForEach(Overlay.Animation.allCases.filter { ![.typewriter, .roll, .countdown].contains($0) || overlay.kind == .text }, id: \.self) { Text($0.rawValue) }
+                ForEach(Overlay.Animation.allCases.filter { ![.typewriter, .roll, .countdown].contains($0) || overlay.kind == .text }, id: \.self) {
+                    Text($0 == .none ? "No entrance" : $0.rawValue) // the menu shows only its choice, so "None" would say nothing
+                }
             }
             .accessibilityIdentifier("overlayAnimation")
             Button("Play", systemImage: "play.fill") { play() }
@@ -570,26 +572,30 @@ struct TextPanel: View {
                     .accessibilityIdentifier("textPanelStyleCycle")
                 Picker("Style", selection: style) { ForEach(Overlay.Background.allCases, id: \.self) { Text($0.rawValue) } }
                     .pickerStyle(.menu)
+                    .fixedSize() // never wraps mid-word at large text sizes
                     .accessibilityIdentifier("textPanelStyle")
                 Button("Alignment", systemImage: align.wrappedValue.symbol) { align.wrappedValue = align.wrappedValue.next }
                     .labelStyle(.iconOnly)
                     .accessibilityValue(align.wrappedValue.rawValue)
                     .accessibilityIdentifier("textPanelAlign")
                 switch target {
-                case .overlay(let o):
-                    Slider(value: o.size, in: 0.02...0.6).accessibilityLabel("Size").accessibilityIdentifier("textPanelSize")
+                case .overlay(let o): // small and large letters at its ends say what it sizes
+                    Slider(value: o.size, in: 0.02...0.6) { Text("Size") } minimumValueLabel: { Image(systemName: "textformat.size.smaller") }
+                        maximumValueLabel: { Image(systemName: "textformat.size.larger") }
+                        .accessibilityLabel("Size").accessibilityIdentifier("textPanelSize")
                 case .caption(let c):
                     Picker("Size", selection: c.size) { ForEach(Caption.Size.allCases, id: \.self) { Text($0.rawValue) } }
                         .pickerStyle(.segmented).accessibilityIdentifier("textPanelSize")
                 }
             }
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                HStack(spacing: 0) {
                     ForEach(Overlay.swatches, id: \.hex) { swatch in
                         let selected = color.wrappedValue == swatch.hex
                         Button { color.wrappedValue = swatch.hex } label: {
-                            Circle().fill(Color(cgColor: cgColor(hex: swatch.hex))).frame(width: 28, height: 28)
+                            Circle().fill(Color(cgColor: cgColor(hex: swatch.hex))).frame(width: 30, height: 30)
                                 .overlay { Circle().strokeBorder(selected ? Color.accentColor : .white.opacity(0.5), lineWidth: selected ? 3 : 1) }
+                                .frame(width: 44, height: 44).contentShape(Rectangle()) // a full-size tap target
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(swatch.name)
@@ -601,7 +607,6 @@ struct TextPanel: View {
                         .labelsHidden()
                         .accessibilityIdentifier("textPanelColor")
                 }
-                .padding(.vertical, 2)
             }
             switch target {
             case .overlay(let o):

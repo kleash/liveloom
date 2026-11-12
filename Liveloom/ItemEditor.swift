@@ -104,6 +104,7 @@ struct ItemEditor: View {
                         }
                 }
                 .frame(minHeight: 160) // stays usable in landscape; the controls below scroll
+                Text("Pinch to zoom, drag to move").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true) // its label says it
                 ScrollView {
                     VStack(spacing: 16) {
                         adjustments

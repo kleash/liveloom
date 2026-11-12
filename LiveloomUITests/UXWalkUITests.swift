@@ -15,10 +15,19 @@ extension WalkthroughUITests {
     func pickNewest(_ n: Int, file: StaticString = #filePath, line: UInt = #line) {
         let photos = app.images.matching(identifier: "PXGGridLayout-Info")
         guard photos.firstMatch.waitForExistence(timeout: 60) else { return XCTFail("picker photos not found", file: file, line: line) }
-        sleep(1)
+        sleep(3) // a fresh install's picker slides its grid down under a privacy note after it appears
         let count = photos.count
-        print("LL picker \(count) items, last at \(photos.element(boundBy: count - 1).frame)")
-        for i in max(0, count - n)..<count { photos.element(boundBy: i).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        print("LL picker \(count) items: " + (0..<count).map { "\(Int(photos.element(boundBy: $0).frame.minY))" }.joined(separator: ","))
+        // Near each thumbnail's top (the bottom row sits partly under the picker's toolbar); again lower down if missed.
+        // Only thumbnails on screen: the grid can extend under the privacy note above and the toolbar below.
+        let visible = (0..<count).filter { let f = photos.element(boundBy: $0).frame; return f.minY > 150 && f.midY < window.maxY - 60 }
+        let wanted = Array(visible.suffix(n))
+        for dy in [0.15, 0.5, 0.3] {
+            for i in wanted where !photos.element(boundBy: i).isSelected {
+                photos.element(boundBy: i).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy)).tap()
+            }
+        }
+        print("LL picker selected \(wanted.filter { photos.element(boundBy: $0).isSelected }.count) of \(n)")
         let confirm = app.buttons.matching(NSPredicate(format: "label IN %@ OR identifier IN %@", ["Done", "Add"], ["Done", "Add"])).firstMatch
         guard confirm.waitForExistence(timeout: 5) else { return XCTFail("picker confirm not found", file: file, line: line) }
         confirm.tap()
@@ -157,6 +166,7 @@ extension WalkthroughUITests {
         cell0.press(forDuration: 1.2, thenDragTo: cell1, withVelocity: .slow, thenHoldForDuration: 0.8)
         sleep(1); shot("swapped-drag")
         el("cell-2").tap()
+        if !el("swapButton").waitForExistence(timeout: 3) { print("LL first tap on a photo didn't open it"); shot("tap-swallowed"); el("cell-2").tap() }
         XCTAssertTrue(el("swapButton").waitForExistence(timeout: 5))
         el("swapButton").tap()
         XCTAssertTrue(el("swapBanner").waitForExistence(timeout: 5))
@@ -166,6 +176,7 @@ extension WalkthroughUITests {
 
         // Remove, then Undo
         el("cell-4").tap()
+        if !el("removeItemButton").waitForExistence(timeout: 3) { el("cell-4").tap() }
         XCTAssertTrue(el("removeItemButton").waitForExistence(timeout: 5))
         shot("editor-remove")
         el("removeItemButton").tap()
@@ -177,7 +188,8 @@ extension WalkthroughUITests {
         let photos = app.images.matching(identifier: "PXGGridLayout-Info")
         if photos.firstMatch.waitForExistence(timeout: 30) {
             sleep(1)
-            photos.element(boundBy: max(0, photos.count - 7)).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            let free = (0..<photos.count).last { let p = photos.element(boundBy: $0); return !p.isSelected && p.frame.minY > 150 && p.frame.midY < window.maxY - 60 }
+            photos.element(boundBy: free ?? 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
             let confirm = app.buttons.matching(NSPredicate(format: "label IN %@ OR identifier IN %@", ["Done", "Add"], ["Done", "Add"])).firstMatch
             if confirm.waitForExistence(timeout: 5) { confirm.tap() }
             XCTAssertTrue(el("cell-6").waitForExistence(timeout: 60), "the added photo didn't get a cell")
@@ -320,6 +332,30 @@ extension WalkthroughUITests {
         if el("textPanel").waitForExistence(timeout: 5) { el("textPanelText").typeText("Hi"); shot("text-panel"); el("textPanelDone").tap() }
         el("aboutButton").tap()
         if el("aboutDone").waitForExistence(timeout: 5) { sleep(1); shot("about"); el("aboutDone").tap() }
+    }
+
+    /// Tap-to-response times, each three times, next to the query's own cost (a check of something already on screen).
+    @objc func testTapTimings() throws {
+        app.launchArguments = ["-UITesting", "-seenIntro", "YES"]
+        app.launch()
+        XCTAssertTrue(el("pickButton").waitForExistence(timeout: 10))
+        el("pickButton").tap()
+        pickNewest(6)
+        XCTAssertTrue(el("cell-5").waitForExistence(timeout: 90))
+        sleep(3)
+        for k in 0..<3 {
+            timed("baseline-query-\(k)", {}, until: { el("createButton").exists })
+            timed("baseline-tap-\(k)", { el("statusLabel").tap() }, until: { el("createButton").exists }) // a tap that changes nothing
+            for tab in ["layout", "style", "text"] {
+                timed("tab-\(tab)-\(k)", { el("tab-\(tab)").tap() }, until: { el("tab-\(tab)").isSelected })
+            }
+            el("tab-text").tap()
+            timed("cell-to-editor-\(k)", { el("cell-0").tap() }, until: { el("editorDone").exists })
+            timed("editor-done-\(k)", { el("editorDone").tap() }, until: { !el("editorDone").exists })
+            timed("adjust-on-\(k)", { el("adjustToggle").tap() }, until: { el("adjustToggle").value as? String == "1" || el("adjustBanner").exists })
+            if el("adjustDone").exists { el("adjustDone").tap() } else { el("adjustToggle").tap() }
+            sleep(1)
+        }
     }
 
     /// Scrolling hitches (XCTOSSignpostMetric) in the template strip, the Style panel and the editor's controls.

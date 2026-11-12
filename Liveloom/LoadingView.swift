@@ -107,13 +107,13 @@ struct TipLine: View {
     var statuses: [String] = []
 
     static let tips = [
-        "Tap a cell to crop, trim or add a filter.",
-        "Long-press a cell and drag it onto another to swap them.",
-        "Drag the white handles to resize cells.",
+        "Tap a photo to crop, trim or add a filter.",
+        "Hold a photo and drag it onto another to swap them.",
+        "Drag the white bars between photos to resize them.",
         "Length goes up to 30 seconds.",
         "Choose 4K for a sharper export.",
         "Save as Video keeps the full length of a long collage.",
-        "Save Draft keeps a collage to finish later.",
+        "Save Draft, in the ••• menu, keeps a collage to finish later.",
     ]
 
     var body: some View {

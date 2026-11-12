@@ -160,9 +160,11 @@ extension WalkthroughUITests {
         sleep(1)
         shot("xl-style")
         assertPrimaryControls()
-        for id in ["tab-layout", "tab-text", "moreExportsButton", "newCollageButton"] { assertOnScreen(id) }
+        for id in ["tab-layout", "tab-text", "moreExportsButton", "draftsButton"] { assertOnScreen(id) }
 
-        // New collage: unsaved picks ask first; Discard goes back to the hero
+        // New collage (in More): unsaved picks ask first; Discard goes back to the hero
+        el("moreExportsButton").tap()
+        XCTAssertTrue(el("newCollageButton").waitForExistence(timeout: 5), "New collage missing from More")
         el("newCollageButton").tap()
         let discard = el("newCollageDiscard")
         XCTAssertTrue(discard.waitForExistence(timeout: 5), "New collage didn't ask about the unsaved collage")

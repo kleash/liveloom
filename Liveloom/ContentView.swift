@@ -12,6 +12,8 @@ struct LiveloomApp: App {
 
 struct ContentView: View {
     static let prompt = "Choose 2 to 12 photos, Live Photos or videos."
+    static let hint = "Tap a photo to edit it. Hold and drag it onto another to swap. Drag the white bars to resize."
+    static let freeHint = "Tap a photo to edit it. Hold and drag it onto another to swap." // templates have no bars
     @State private var selection: [PhotosPickerItem] = []
     @State private var items: [CollageItem] = []
     @State private var templates: [Layout] = [] // saved, then generated, for the current item count
@@ -244,7 +246,7 @@ struct ContentView: View {
             loadedSelection = picks
             items = replacing(items, at: i, with: new)
             claudeNote = "Replaced item \(i + 1)."
-            status = "Tap a cell to edit, long-press to drag and swap, drag the white handles to resize."
+            status = ContentView.hint
         } catch {
             status = "Couldn't load that item: \(error.localizedDescription)"
         }
@@ -473,7 +475,10 @@ struct ContentView: View {
                         .buttonBorderShape(.capsule)
                     }
                     Button { recapPending = .reveal; recapPicking = true } label: {
-                        Label("\(String(Recap.year())) Recap", systemImage: "calendar")
+                        VStack(spacing: 2) {
+                            Label("\(String(Recap.year())) Recap", systemImage: "calendar")
+                            Text("Pick up to 12, January first").font(.caption).foregroundStyle(.secondary) // what the picker that opens wants
+                        }
                     }
                     .loomButton()
                     .buttonBorderShape(.capsule)
@@ -492,7 +497,7 @@ struct ContentView: View {
                         .padding()
                         .loomGlass()
                 } else if items.count > 12 {
-                    Text(hasKey ? "Tap Auto-arrange to keep the best \(keep) of \(items.count)." : "Select up to 12 — or, optionally, add a Claude key to pick the best automatically.")
+                    Text(hasKey ? "Tap Auto-arrange to keep the best \(keep) of \(items.count)." : "Choose up to 12.")
                         .font(.headline)
                         .multilineTextAlignment(.center)
                     if hasKey { magicControls.padding().loomGlass() }
@@ -520,7 +525,7 @@ struct ContentView: View {
     /// The preview as large as fits, with its small buttons above and the status under it.
     private func stage(_ layout: Layout) -> some View {
         VStack(spacing: 8) {
-            ViewThatFits(in: .horizontal) { topRow(iconOnly: false); topRow(iconOnly: true) }
+            ViewThatFits(in: .horizontal) { topRow(labels: 2); topRow(labels: 1); topRow(labels: 0) }
             if let recap { RecapDesignPicker(selected: recap) { d in applyRecap(d); haptic.play(.selection) }.disabled(arranging || progress != nil) }
             if swapFrom != nil {
                 HStack {
@@ -545,23 +550,19 @@ struct ContentView: View {
         }
     }
 
-    private func topRow(iconOnly: Bool) -> some View {
+    /// Photos, Drafts, Undo and Adjust, labelled; Undo gives up its label first when space is short, then the rest.
+    private func topRow(labels: Int) -> some View {
         HStack(spacing: 8) {
             photosPicker { Label("Photos", systemImage: "photo.on.rectangle.angled") }
                 .symbolEffect(.bounce, value: items.count)
             Button { showDrafts = true } label: { Label("Drafts", systemImage: "tray.full") }
-                .labelStyle(.iconOnly)
                 .symbolEffect(.bounce, value: draftID)
                 .disabled(progress != nil || arranging)
                 .accessibilityIdentifier("draftsButton")
-            Button(action: requestNewCollage) { Label("New collage", systemImage: "plus.square.on.square") }
-                .labelStyle(.iconOnly)
-                .disabled(progress != nil || arranging)
-                .accessibilityLabel("New collage")
-                .accessibilityIdentifier("newCollageButton")
             Spacer(minLength: 0)
             if undo != nil, !arranging {
                 Button("Undo", systemImage: "arrow.uturn.backward", action: undoLast)
+                    .labelStyle(FitLabel(iconOnly: labels < 2))
                     .transition(.scale.combined(with: .opacity))
                     .disabled(progress != nil)
                     .accessibilityIdentifier("autoArrangeUndo")
@@ -574,7 +575,7 @@ struct ContentView: View {
                     : "While on, drag a photo to move it in its cell, pinch to zoom, drag a caption to place it, and tap a cell for handles that move, resize and turn it.")
                 .accessibilityIdentifier("adjustToggle")
         }
-        .labelStyle(FitLabel(iconOnly: iconOnly))
+        .labelStyle(FitLabel(iconOnly: labels < 1))
         .font(.callout.weight(.semibold))
         .lineLimit(1)
         .loomButton()
@@ -594,7 +595,7 @@ struct ContentView: View {
                 TipLine(statuses: designing ? ["Sending \(items.count) previews and your brief to Claude…", "Waiting for Claude's design…"]
                     : ["Sending \(items.count) previews to Claude…", "Waiting for Claude's layout…"])
             }
-            Text(status).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).lineLimit(2)
+            Text(status == Self.hint && free != nil ? Self.freeHint : status).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).lineLimit(2)
                 .accessibilityIdentifier("statusLabel")
             if !claudeNote.isEmpty {
                 Text(claudeNote).font(.footnote).multilineTextAlignment(.center).lineLimit(3).accessibilityIdentifier("claudeNote")
@@ -663,7 +664,7 @@ struct ContentView: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("lengthPicker")
-            PanelLabel("Start")
+            PanelLabel("Clips start")
             Picker("Start", selection: $style.start) {
                 ForEach(CollageStyle.Start.allCases, id: \.self) { Text($0.rawValue) }
             }
@@ -678,7 +679,7 @@ struct ContentView: View {
             HStack(spacing: 10) {
                 addTile("Text", "textformat") { addOverlay(Overlay(kind: .text, size: 0.08)) }
                 addTile("Emoji", "face.smiling") { addOverlay(Overlay(kind: .emoji, text: "😍", size: 0.15)) }
-                addTile("Shape", "heart") { addOverlay(Overlay(kind: .shape, color: "#FF375F", size: 0.2)) }
+                addTile("Sticker", "heart", id: "Shape") { addOverlay(Overlay(kind: .shape, color: "#FF375F", size: 0.2)) } // its sheet is "Sticker"
             }
             Text("Tap a photo to give it a caption; tap text or a sticker on the collage to edit it.").font(.caption).foregroundStyle(.secondary)
         case .magic:
@@ -686,7 +687,7 @@ struct ContentView: View {
         }
     }
 
-    private func addTile(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+    private func addTile(_ title: String, _ symbol: String, id: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 6) {
                 Image(systemName: symbol).font(.title2)
@@ -697,7 +698,7 @@ struct ContentView: View {
         .loomButton()
         .buttonBorderShape(.roundedRectangle(radius: 16))
         .accessibilityLabel("Add \(title.lowercased())")
-        .accessibilityIdentifier("addOverlay-\(title)")
+        .accessibilityIdentifier("addOverlay-\(id ?? title)")
     }
 
     /// The tabs, then Create (a Live Photo) and More (video, photo, draft), always in reach.
@@ -738,7 +739,7 @@ struct ContentView: View {
                         .accessibilityIdentifier("saveDraftButton")
                 }
             } label: {
-                Image(systemName: "ellipsis").font(.headline).frame(width: 36, height: 36).contentShape(Circle())
+                Image(systemName: "ellipsis").font(.headline).frame(width: 44, height: 44).contentShape(Circle())
             }
             .disabled(progress != nil)
             .accessibilityLabel("More")
@@ -1252,7 +1253,7 @@ struct ContentView: View {
         let stillIDs = Set(toLoad.indices.filter { toLoad[$0].supportedContentTypes.contains { $0.conforms(to: .livePhoto) } && !loaded[$0].isLivePhoto }.map { loaded[$0].id })
         let stills = items.indices.filter { stillIDs.contains(items[$0].id) }
         status = !stills.isEmpty ? "Couldn't read the video of Live Photo \(stills.map { "\($0 + 1)" }.joined(separator: ", ")), so it's used as a still."
-            : items.count < 2 ? "Choose at least 2 items." : "Tap a cell to edit, long-press to drag and swap, drag the white handles to resize."
+            : items.count < 2 ? "Choose at least 2 items." : ContentView.hint
     }
 
     private func loadItem(_ pick: PhotosPickerItem) async throws -> CollageItem {

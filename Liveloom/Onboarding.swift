@@ -152,7 +152,6 @@ struct AboutView: View {
                 }
                 Section("Privacy") {
                     Label("Your photos are made into collages on this iPhone. No account, no analytics, no tracking.", systemImage: "lock.shield.fill")
-                    Label("Only if you add your own Claude key and use its optional extras are small previews sent to Anthropic.", systemImage: "sparkles")
                     Link(destination: URL(string: "https://kleash.github.io/liveloom/privacy")!) { Label("Privacy policy", systemImage: "hand.raised.fill") }
                         .accessibilityIdentifier("aboutPrivacyLink")
                 }
@@ -167,7 +166,7 @@ struct AboutView: View {
                     Button { showClaude = true } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Label("AI extras with Claude (optional)", systemImage: "wand.and.stars")
-                            Text("Lets Claude, an AI by Anthropic, design and caption collages using your own API key. Everything else works without it.")
+                            Text("Lets Claude, an AI by Anthropic, design and caption collages using your own API key. Only if you add one and use these extras are small previews sent to Anthropic. Everything else works without it.")
                                 .font(.footnote).foregroundStyle(.secondary)
                         }
                     }
