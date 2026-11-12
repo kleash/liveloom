@@ -40,3 +40,7 @@ user-initiated caption and layout suggestions.
 - **Localizations (store metadata only; the app's interface is English):** English (U.S.) as the primary language,
   files in `appstore/`; English (U.K.) in `appstore/en-GB/`; Spanish (Mexico) in `appstore/es-MX/`. Each folder has
   name, subtitle, keywords, promotional text, description and What's New. Strategy and counts are in `ASO.md`.
+
+## Listing languages (decided 2026-11-12)
+
+Ship all three listings that are written: English (U.S.), English (U.K.) and Spanish (Mexico). No other listing languages (no Chinese, Japanese or Korean). The app itself is English only.
