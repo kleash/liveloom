@@ -6,3 +6,6 @@ xcuserdata/
 .DS_Store
 Fixtures/*
 !Fixtures/README.md
+
+# Personal photos used only to capture App Store screenshots locally
+ScreenshotMedia/
