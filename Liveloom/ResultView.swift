@@ -48,8 +48,13 @@ struct ResultView: View {
                     .multilineTextAlignment(.center)
                     .accessibilityIdentifier("resultStatus")
                     .accessibilityLabel(status)
-                ShareLink(items: files) {
-                    Label("Share", systemImage: "square.and.arrow.up").font(.headline).frame(maxWidth: 420).padding(.vertical, 4)
+                Group {
+                    if kind == "Live Photo" {
+                        Button { if let livePhoto { shareLivePhoto(livePhoto) } } label: { shareLabel }
+                            .disabled(livePhoto == nil)
+                    } else {
+                        ShareLink(items: files) { shareLabel }
+                    }
                 }
                 .loomProminent()
                 .buttonBorderShape(.capsule)
@@ -89,6 +94,23 @@ struct ResultView: View {
                 Task { @MainActor in if let live { livePhoto = live } }
             }
         }
+    }
+
+    private var shareLabel: some View {
+        Label("Share", systemImage: "square.and.arrow.up").font(.headline).frame(maxWidth: 420).padding(.vertical, 4)
+    }
+
+    /// Hands the share sheet the PHLivePhoto itself, as Photos does: one item typed com.apple.live-photo, offered as
+    /// "Save Live Photo" and to apps that take Live Photos. (Sharing the two files sends a photo plus a video, and
+    /// PHLivePhoto's Transferable exports nothing, so ShareLink can't do it.)
+    private func shareLivePhoto(_ livePhoto: PHLivePhoto) {
+        guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
+              var top = window.rootViewController else { return }
+        while let next = top.presentedViewController { top = next }
+        let sheet = UIActivityViewController(activityItems: [livePhoto], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = top.view // iPad: a popover needs an anchor
+        sheet.popoverPresentationController?.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.maxY - 100, width: 0, height: 0)
+        top.present(sheet, animated: true)
     }
 
     @ViewBuilder private var media: some View {
