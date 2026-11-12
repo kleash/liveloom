@@ -322,7 +322,9 @@ final class WalkthroughUITests: XCTestCase {
         print("LL adjust crop: \(cropBefore) -> \(zoomed) -> \(panned)")
         XCTAssertNotEqual(panned, zoomed, "drag in Adjust didn't move the crop")
         shot("adjusted")
-        adjust.tap()
+        XCTAssertTrue(el("adjustBanner").exists, "Adjust doesn't say what to do")
+        el("adjustDone").tap()
+        XCTAssertTrue(adjust.waitForExistence(timeout: 5) && adjust.isHittable, "Done didn't bring the top row back")
 
         // 7. Style sliders and aspect
         openTab("style")

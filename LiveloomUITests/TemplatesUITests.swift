@@ -92,7 +92,8 @@ extension WalkthroughUITests {
         corner.press(forDuration: 0.1, thenDragTo: corner.withOffset(CGVector(dx: 30, dy: 30)))
         XCTAssertGreaterThan(cell1.frame.width, moved.width, "the corner handle didn't enlarge the cell")
         shot("template-arranged")
-        adjust.tap()
+        XCTAssertTrue(el("adjustBanner").exists, "Adjust doesn't say what to do")
+        el("adjustDone").tap()
         XCTAssertFalse(move.exists, "handles stayed after Adjust")
 
         // A Live Photo from a scrapbook template.

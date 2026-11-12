@@ -525,29 +525,48 @@ struct ContentView: View {
     /// The preview as large as fits, with its small buttons above and the status under it.
     private func stage(_ layout: Layout) -> some View {
         VStack(spacing: 8) {
+            // Swap and Adjust take the top row's place with what to do and a way out, so the preview never moves.
+            let mode = swapFrom != nil || adjustOn
             ViewThatFits(in: .horizontal) { topRow(labels: 2); topRow(labels: 1); topRow(labels: 0) }
-            if let recap { RecapDesignPicker(selected: recap) { d in applyRecap(d); haptic.play(.selection) }.disabled(arranging || progress != nil) }
-            if swapFrom != nil {
-                HStack {
-                    Text("Tap the photo to swap with").font(.callout.bold())
-                    Spacer()
-                    Button("Cancel") { swapFrom = nil }.accessibilityIdentifier("swapCancel")
+                .opacity(mode ? 0 : 1).allowsHitTesting(!mode).accessibilityHidden(mode)
+                .overlay { // exactly the top row's size
+                    if swapFrom != nil {
+                        modeBanner("Tap the photo to swap with", tint: .yellow, button: "Cancel", id: "swap") { swapFrom = nil }
+                    } else if adjustOn {
+                        modeBanner(free == nil ? "Drag a photo to move it, pinch to zoom" : "Drag to move, pinch to zoom, tap a frame to resize",
+                                   tint: .loomOrange, button: "Done", id: "adjust") { adjustOn = false; selectedFrame = nil }
+                    }
                 }
-                .padding(.horizontal, 14).padding(.vertical, 8)
-                .loomGlass(Capsule(), tint: .yellow.opacity(0.3))
-                .accessibilityIdentifier("swapBanner")
-            }
-            if !loading.isEmpty { // picks being added; the collage stays on screen
-                LoadingView(kinds: loading.map(\.kind), items: loading.map(\.item), layout: loadingLayout,
-                            aspect: aspect.size.width / aspect.size.height, style: style)
-                    .frame(maxHeight: 160)
-            }
+            if let recap { RecapDesignPicker(selected: recap) { d in applyRecap(d); haptic.play(.selection) }.disabled(arranging || progress != nil) }
             preview(layout)
                 .shadow(color: .black.opacity(0.35), radius: 18, y: 8)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .disabled(arranging || !loading.isEmpty || progress != nil)
+                .overlay(alignment: .top) { // picks being added, over the collage so it doesn't shrink
+                    if !loading.isEmpty {
+                        LoadingView(kinds: loading.map(\.kind), items: loading.map(\.item), layout: loadingLayout,
+                                    aspect: aspect.size.width / aspect.size.height, style: style)
+                            .frame(maxHeight: 160)
+                            .padding(8)
+                            .loomGlass()
+                    }
+                }
             statusArea
         }
+    }
+
+    /// What a mode asks for, with the button that leaves it (`id`Banner, `id`Cancel or `id`Done).
+    private func modeBanner(_ text: String, tint: Color, button: String, id: String, leave: @escaping () -> Void) -> some View {
+        HStack {
+            Text(text).font(.callout.bold()).lineLimit(1).minimumScaleFactor(0.6)
+            Spacer(minLength: 4)
+            Button(action: leave) { Text(button).bold().padding(.horizontal, 6).frame(maxHeight: .infinity).contentShape(Rectangle()) }
+                .accessibilityIdentifier(id + button)
+        }
+        .padding(.leading, 14).padding(.trailing, 8)
+        .loomGlass(Capsule(), tint: tint.opacity(0.3))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(id + "Banner")
     }
 
     /// Photos, Drafts, Undo and Adjust, labelled; Undo gives up its label first when space is short, then the rest.
