@@ -1,3 +1,4 @@
+import AVFoundation
 import ImageIO
 import Photos
 import XCTest
@@ -168,6 +169,30 @@ final class RecapTests: XCTestCase {
         }
     }
 
+    /// Each moving design as a Live Photo: 3 s, and its cover is the settled collage (the same collage exported still);
+    /// leaves a strip of frames at 0, 0.3, 0.6, 0.9, 1.2, 1.5 and 2.5 s in /tmp/liveloom-shots/recap.
+    func testMovingDesignsSettleOnTheirCover() async throws {
+        let items = try stills(12)
+        defer { removeFiles(items) }
+        let canvas = CanvasAspect.story.size
+        for design in movingDesigns {
+            let s = recap(design, items).state
+            XCTAssertEqual(s.style.motion, design.motion)
+            let live = try await exportLivePhoto(items: s.items, layout: layout(s), canvas: canvas, style: s.style, overlays: s.overlays)
+            var still = s.style
+            still.motion = nil
+            let photo = try await exportPhoto(items: s.items, layout: layout(s), canvas: canvas, style: still, overlays: s.overlays)
+            defer { for url in [live.photo, live.video, photo] { try? FileManager.default.removeItem(at: url) } }
+            let duration = try await AVURLAsset(url: live.video).load(.duration).seconds
+            XCTAssertEqual(duration, 3, accuracy: 0.05)
+            let a = try pixels(live.photo), b = try pixels(photo)
+            var diff = 0.0, count = 0
+            for i in stride(from: 0, to: a.data.count, by: 4 * 7) { diff += abs(Double(a.data[i]) - Double(b.data[i])) / 255; count += 1 }
+            XCTAssertLessThan(diff / Double(count), 0.015, "\(design): the cover isn't the settled collage")
+            try await frameStrip(live.video, times: [0, 0.3, 0.6, 0.9, 1.2, 1.5, 2.5], name: "motion-\(design.rawValue)-0-0.3-0.6-0.9-1.2-1.5-2.5s.jpg")
+        }
+    }
+
     func testHighlightCoverIsASquarePlainStill() async throws {
         for design in Recap.Design.allCases {
             let url = try Recap.cover(design, year: 2026)
@@ -206,4 +231,24 @@ final class RecapTests: XCTestCase {
         XCTAssertEqual(Recap.year(on: date(2027, 1), calendar: cal), 2026)
         XCTAssertEqual(Recap.year(on: date(2026, 6), calendar: cal), 2026)
     }
+}
+
+/// Frames of `video` at `times` side by side, a quarter size, as /tmp/liveloom-shots/recap/`name`.
+func frameStrip(_ video: URL, times: [Double], name: String) async throws {
+    let generator = AVAssetImageGenerator(asset: AVURLAsset(url: video))
+    generator.requestedTimeToleranceBefore = .zero
+    generator.requestedTimeToleranceAfter = .zero
+    var frames: [CGImage] = []
+    for t in times { frames.append(try await generator.image(at: CMTime(seconds: t, preferredTimescale: 600)).image) }
+    let w = frames[0].width / 4, h = frames[0].height / 4, pad = 8
+    let ctx = CGContext(data: nil, width: frames.count * (w + pad) - pad, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                        space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+    ctx.setFillColor(gray: 1, alpha: 1)
+    ctx.fill(CGRect(x: 0, y: 0, width: ctx.width, height: h))
+    for (n, f) in frames.enumerated() { ctx.draw(f, in: CGRect(x: n * (w + pad), y: 0, width: w, height: h)) }
+    let dir = URL(fileURLWithPath: "/tmp/liveloom-shots/recap")
+    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(dir.appendingPathComponent(name) as CFURL, "public.jpeg" as CFString, 1, nil))
+    CGImageDestinationAddImage(dest, try XCTUnwrap(ctx.makeImage()), nil)
+    XCTAssertTrue(CGImageDestinationFinalize(dest))
 }

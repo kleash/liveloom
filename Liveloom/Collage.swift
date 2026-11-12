@@ -22,6 +22,7 @@ struct CollageStyle {
     var titleSpaceSize = TitleSpace.defaultSize // each band's height, a fraction of the canvas height
     var mark = false // the optional "liveloom" wordmark in the bottom-right corner; off unless the user turns it on
     var start = Start.together // the exports only: the preview always plays every cell together
+    var motion: Motion? // the whole collage's choreography (a Recap design's); nil is still
     /// Together: every clip plays from the first frame. One by one: each holds its first frame until its turn (startDelay).
     enum Start: String, CaseIterable, Codable { case together = "Together", oneByOne = "One by one" }
     func gap(_ canvasWidth: CGFloat) -> CGFloat { spacing * canvasWidth / 390 }
@@ -265,10 +266,10 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
     let ci = { (r: CGRect) in CGRect(x: r.minX, y: canvas.height - r.maxY, width: r.width, height: r.height) } // Core Image is bottom-left
     var cells = [CGRect](repeating: .zero, count: items.count) // each item's picture area
     var areas = cells // where each item's caption is drawn, top-left origin
-    for p in placed { cells[p.item] = ci(p.photo); areas[p.item] = p.captionArea(items[p.item].caption) }
+    var placedFrames = cells // each item's whole frame, top-left origin
+    for p in placed { cells[p.item] = ci(p.photo); areas[p.item] = p.captionArea(items[p.item].caption); placedFrames[p.item] = p.frame }
 
-    let spans = items.filter { $0.video != nil }.map { $0.trimEnd - $0.trimStart }
-    let duration = spans.isEmpty ? 2.0 : min(length, spans.max()!)
+    let duration = collageDuration(items, length: length, motion: style.motion)
     let frameCount = max(1, Int((duration * 30).rounded()))
     let keyIndex = frameCount / 2
     let delays = items.indices.map { style.start == .oneByOne ? startDelay($0, count: items.count, keyIndex: keyIndex) : 0 }
@@ -318,9 +319,11 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
         }
     }
     let frameFile = { (k: Int, i: Int) in framesDir.appendingPathComponent("\(k)-\(i).jpg") }
+    let shown = items.indices.map { clearOfMark(items[$0].caption, area: areas[$0], canvas: canvas, mark: style.mark) }
+    let captionBoxes = items.indices.map { captionBox(shown[$0], size: areas[$0].size) } // in its area, top-left origin
     let captions: [CIImage?] = items.indices.map { k in // drawn at its area's size, placed on it
         let area = ci(areas[k])
-        return captionImage(clearOfMark(items[k].caption, area: areas[k], canvas: canvas, mark: style.mark),
+        return captionImage(shown[k],
                             size: CGSize(width: area.width.rounded(), height: area.height.rounded())).map {
             CIImage(cgImage: $0).transformed(by: CGAffineTransform(translationX: area.minX, y: area.minY))
         }
@@ -345,32 +348,63 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
         return (k: p.item, mask: mask, under: decoration(false), over: decoration(true), turn: turn, onFrame: items[p.item].caption.onFrame == true)
     }
     let animatedUntil = overlays.map(\.animationLength).max() ?? 0
-    /// Overlays for frame `i`; the key photo (and so the photo export) always shows them finished.
-    func overlaysAt(_ i: Int) -> CIImage? {
-        guard Double(i) / 30 < animatedUntil, i != keyIndex else { return overlayLayer }
-        return overlayImage(overlays, size: canvas, time: Double(i) / 30).map { CIImage(cgImage: $0) }
+    let unitFrames = motionFrames(placed, count: items.count, canvas: canvas), cover = Double(keyIndex) / 30
+    /// Overlays for frame `i` in their poses; the key photo (and so the photo export) always shows them finished.
+    func overlaysAt(_ i: Int, _ poses: [Pose]) -> CIImage? {
+        guard Double(i) / 30 < animatedUntil || !poses.allSatisfy(\.isRest), i != keyIndex else { return overlayLayer }
+        return overlayImage(overlays, size: canvas, time: Double(i) / 30, poses: poses).map { CIImage(cgImage: $0) }
     }
-    /// Output frame `i`: every cell over the background, then the overlays.
+    /// The choreography's own layer at frame `i`, under or over the cells; nil when it draws nothing.
+    func motionLayer(_ i: Int, over: Bool) -> CIImage? {
+        let t = Double(i) / 30
+        guard hasMotionLayer(style.motion, over: over, t: t, cover: cover) else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: canvas, format: format).image { drawMotionLayer(style.motion, over: over, t: t, cover: cover, size: canvas, in: $0.cgContext) }
+            .cgImage.map { CIImage(cgImage: $0) }
+    }
+    /// `image` with its alpha scaled by `a`.
+    func faded(_ image: CIImage, _ a: CGFloat) -> CIImage {
+        a >= 1 ? image : image.applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: a)])
+    }
+    /// Output frame `i`: every cell, in its pose, over the background, then the overlays.
     func compose(_ i: Int) throws -> CIImage {
+        let pose = poses(style.motion, cells: unitFrames, overlays: overlays, t: Double(i) / 30, cover: cover)
         var image = background
-        for look in looks {
-            let k = look.k, clip = cells[k]
+        if let under = motionLayer(i, over: false) { image = under.composited(over: image) }
+        for look in looks.enumerated().sorted(by: { (pose.cells[$0.element.k].z, $0.offset) < (pose.cells[$1.element.k].z, $1.offset) }).map(\.element) {
+            let k = look.k, clip = cells[k], p = pose.cells[k]
             // A clip frame was encoded from clip.integral's origin (see cellFrames).
             guard var content = stills[k] ?? clipFrames[k].flatMap({ CIImage(contentsOf: frameFile(k, clipFrame(k, i, $0))) })?
                 .transformed(by: CGAffineTransform(translationX: clip.integral.minX, y: clip.integral.minY)).cropped(to: clip)
             else { throw CollageError("Item \(k + 1) has no picture.") }
+            if p.zoom != 1 { content = content.transformed(by: about(CGPoint(x: clip.midX, y: clip.midY), CGAffineTransform(scaleX: p.zoom, y: p.zoom))).cropped(to: clip) }
+            content = faded(content, p.contentOpacity)
+            var caption = captions[k]
+            if p.reveal < 1, let c = caption, let box = captionBoxes[k] { // typed on: the box shown up to `reveal` of its width
+                let area = ci(areas[k])
+                caption = c.cropped(to: CGRect(x: area.minX, y: area.minY, width: box.minX + p.reveal * box.width, height: area.height))
+            }
             // shortcut: captions are clipped by the cell's shape, so a bottom caption in a heart loses its ends; inset them per shape if that's seen.
-            if let caption = captions[k], !look.onFrame { content = caption.composited(over: content).cropped(to: clip) }
+            if let caption, !look.onFrame { content = caption.composited(over: content).cropped(to: clip) }
             if let mask = look.mask {
                 content = content.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: CIImage.empty(), kCIInputMaskImageKey: mask])
             }
             if let under = look.under { content = content.composited(over: under) }
             if let over = look.over { content = over.composited(over: content) }
-            if let caption = captions[k], look.onFrame { content = caption.composited(over: content) }
+            if let caption, look.onFrame { content = caption.composited(over: content) }
             if let turn = look.turn { content = content.transformed(by: turn) }
+            if !p.isRest { // as PlacedCellView: scaled, then turned about the frame's centre, then moved (Core Image is y-up)
+                let f = ci(placedFrames[k])
+                content = faded(content.transformed(by: about(CGPoint(x: f.midX, y: f.midY), CGAffineTransform(scaleX: p.scaleX, y: p.scaleY)
+                    .concatenating(CGAffineTransform(rotationAngle: -p.rotation)))
+                    .concatenating(CGAffineTransform(translationX: p.dx * canvas.width, y: -p.dy * canvas.height))), p.opacity)
+            }
             image = content.composited(over: image)
         }
-        return overlaysAt(i).map { $0.composited(over: image).cropped(to: canvasRect) } ?? image.cropped(to: canvasRect)
+        if let over = motionLayer(i, over: true) { image = over.composited(over: image) }
+        return overlaysAt(i, pose.overlays).map { $0.composited(over: image).cropped(to: canvasRect) } ?? image.cropped(to: canvasRect)
     }
     /// The key photo JPEG; for a Live Photo, MakerApple tag 17 carries the content identifier, which pairs it with the video.
     func writePhoto(_ image: CGImage?, live: Bool) throws {
@@ -471,6 +505,21 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
         throw error
     }
     return (photoURL, videoURL)
+}
+
+/// `t` applied about `c`.
+func about(_ c: CGPoint, _ t: CGAffineTransform) -> CGAffineTransform {
+    CGAffineTransform(translationX: -c.x, y: -c.y).concatenating(t).concatenating(CGAffineTransform(translationX: c.x, y: c.y))
+}
+
+/// Each item's frame on the unit canvas (top-left origin), what the choreography moves; the preview and the exporter
+/// both make them this way.
+func motionFrames(_ placed: [PlacedCell], count: Int, canvas: CGSize) -> [CGRect] {
+    var out = [CGRect](repeating: .zero, count: count)
+    for p in placed where p.item < count {
+        out[p.item] = CGRect(x: p.frame.minX / canvas.width, y: p.frame.minY / canvas.height, width: p.frame.width / canvas.width, height: p.frame.height / canvas.height)
+    }
+    return out
 }
 
 /// One by one: item `k` of `n` starts this many frames in, in pick order about 0.2 s apart, closer for many items so the

@@ -7,6 +7,8 @@ import SwiftUI
 struct PlacedCellView<Content: View>: View {
     let cell: PlacedCell
     var caption: Caption?
+    var pose = Pose.rest // the choreography's, on a canvas of `canvas` (see Motion)
+    var canvas = CGSize.zero
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -16,10 +18,13 @@ struct PlacedCellView<Content: View>: View {
             .background(alignment: .topLeading) { DecorationView(decoration: cell.decoration, size: f.size, over: false, index: cell.item).offset(x: -m, y: -m) }
             .overlay(alignment: .topLeading) { content.offset(x: cell.photo.minX - f.minX, y: cell.photo.minY - f.minY) }
             .overlay(alignment: .topLeading) { DecorationView(decoration: cell.decoration, size: f.size, over: true, index: cell.item).offset(x: -m, y: -m) }
-            .overlay { if let caption { CaptionOverlay(caption: caption, size: f.size) } }
+            .overlay { if let caption { CaptionOverlay(caption: caption, size: f.size, reveal: pose.reveal) } }
             .contentShape(CellMask(path: cell.decoration == .none ? cell.mask : nil, origin: f.origin))
             .rotationEffect(.radians(cell.rotation))
-            .offset(x: f.minX, y: f.minY)
+            .scaleEffect(x: pose.scaleX, y: pose.scaleY) // as the exporter: scaled, turned, then moved
+            .rotationEffect(.radians(pose.rotation))
+            .opacity(pose.opacity)
+            .offset(x: f.minX + pose.dx * canvas.width, y: f.minY + pose.dy * canvas.height)
     }
 }
 

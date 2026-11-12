@@ -30,6 +30,16 @@ enum Recap {
         /// The reveal plays its months in one by one; the others start together.
         var start: CollageStyle.Start { self == .reveal ? .oneByOne : .together }
 
+        /// How the whole collage moves.
+        var motion: Motion {
+            switch self {
+            case .reveal: .reveal
+            case .photoDump: .toss
+            case .filmReel: .filmAdvance
+            case .tearOff: .tearOff
+            }
+        }
+
         /// The free template for `n` picks on `aspect`, under a header band; nil for the reveal, a grid.
         func template(count n: Int, aspect: CanvasAspect) -> FreeTemplate? {
             let family: FreeTemplate.Family
@@ -62,8 +72,8 @@ enum Recap {
             case .photoDump: Overlay(kind: .text, text: text, font: .marker, color: "#3A302A", background: .plain, center: center, size: size * 0.62,
                                      rotation: -3, animation: .pop)
             case .filmReel: Overlay(kind: .text, text: text, font: .mono, color: "#F3E9D2", background: .solid, center: center, size: size * 0.7,
-                                    animation: .typewriter) // a film leader's title card
-            case .tearOff: Overlay(kind: .text, text: text, font: .strong, color: "#1F1D1A", background: .plain, center: center, size: size, animation: .slideUp)
+                                    animation: .countdown) // a film leader's title card
+            case .tearOff: Overlay(kind: .text, text: text, font: .strong, color: "#1F1D1A", background: .plain, center: center, size: size) // drops in (Motion)
             }
         }
 
@@ -110,6 +120,7 @@ enum Recap {
         out.style.titleSpace = .header
         out.style.titleSpaceSize = titleSpaceSize
         out.style.start = design.start
+        out.style.motion = design.motion
         out.style.background = cgColor(hex: design.background[0])
         if design == .reveal { out.style.spacing = 4; out.style.cornerRadius = 10 }
         // The title fits its band on every aspect: at most 13% of the width, or 55% of the band's height.

@@ -357,6 +357,7 @@ private func describe(_ animation: Overlay.Animation) -> String {
     case .pop: "grows from nothing with a small bounce"
     case .typewriter: "text only: types itself out letter by letter"
     case .roll: "text only: rolls up like an odometer; a number such as a year counts up from the one before"
+    case .countdown: "text only: a film leader counts 3, 2, 1, then the text flashes in"
     }
 }
 
@@ -631,7 +632,7 @@ func applying(_ d: Design, to state: DesignState, aspect: CanvasAspect, keep: In
                        center: Overlay.Place(rawValue: l.place).map { CGPoint(x: 0.5, y: Overlay.centerY($0, titleSpace: space, size: spaceSize)) }
                            ?? CGPoint(x: clamp(l.x, 0...1, 0.5), y: clamp(l.y, 0...1, 0.5)),
                        size: clamp(l.size, 0.02...0.6, 0.08), rotation: l.rotation.isFinite ? remainder(l.rotation, 360) : 0,
-                       animation: (animation == .typewriter || animation == .roll) && kind != .text ? .none : animation, byClaude: true)
+                       animation: [.typewriter, .roll, .countdown].contains(animation) && kind != .text ? .none : animation, byClaude: true)
     }
     // Bare text centred on a photo gets a bar, so it reads whatever the photo shows.
     let photos = placedCells(out.free.map { .free($0) } ?? .grid(out.layout?.rects ?? []), in: aspect.size, style: out.style).map(\.photo)

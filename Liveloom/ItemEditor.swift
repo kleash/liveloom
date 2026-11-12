@@ -25,11 +25,14 @@ struct CroppedImage<Moving: View>: View {
 struct CaptionOverlay: View {
     let caption: Caption
     let size: CGSize
+    var reveal: CGFloat = 1 // typed on: its box shown up to this much of its width, as the exporter does
     @Environment(\.displayScale) private var scale
 
     var body: some View {
         if let image = captionImage(caption, size: CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())) {
+            let box = reveal < 1 ? captionBox(caption, size: size) : nil
             Image(decorative: image, scale: scale).resizable().frame(width: size.width, height: size.height).allowsHitTesting(false)
+                .mask(alignment: .leading) { Rectangle().frame(width: box.map { $0.minX + reveal * $0.width } ?? size.width) }
         }
     }
 }

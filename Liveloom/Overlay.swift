@@ -51,7 +51,7 @@ struct Overlay: Codable, Equatable, Identifiable {
     /// How it enters at the start of the clip; typewriter and roll are for text only. Roll is an odometer: a number rolls
     /// up from the one before it (2025 to 2026), other text rolls up into place.
     enum Animation: String, Codable, CaseIterable {
-        case none = "None", fade = "Fade", slideUp = "Slide up", pop = "Pop", typewriter = "Typewriter", roll = "Roll"
+        case none = "None", fade = "Fade", slideUp = "Slide up", pop = "Pop", typewriter = "Typewriter", roll = "Roll", countdown = "Countdown"
     }
 
     var id = UUID()
@@ -77,6 +77,7 @@ struct Overlay: Codable, Equatable, Identifiable {
         case .none: 0
         case .typewriter: kind == .text ? min(1.2, 0.06 * Double(text.count)) : 0
         case .roll: kind == .text ? 0.8 : 0
+        case .countdown: kind == .text ? 1.1 : 0
         default: 0.6
         }
     }
@@ -250,12 +251,13 @@ func overlaySize(_ o: Overlay, width: CGFloat) -> CGSize { overlayContent(o, wid
 
 /// `overlays`, in order, drawn over a transparent canvas of `size` pixels; nil when none draws anything. Everything
 /// scales with the canvas width, so the preview (screen pixels) and the exports (output pixels) match. `time` is seconds
-/// into the clip for the entrance animations; nil (or past them) is the finished state.
-func overlayImage(_ overlays: [Overlay], size: CGSize, time: Double? = nil) -> CGImage? {
-    let drawn = overlays.compactMap { o in
+/// into the clip for the entrance animations; nil (or past them) is the finished state. `poses`, one per overlay, move
+/// them as the collage's choreography says (see Motion).
+func overlayImage(_ overlays: [Overlay], size: CGSize, time: Double? = nil, poses: [Pose]? = nil) -> CGImage? {
+    let drawn = overlays.enumerated().compactMap { k, o in
         let p = time.map { o.animationLength > 0 ? min(max($0 / o.animationLength, 0), 1) : 1 } ?? 1
         let shown = o.animation == .typewriter && p < 1 ? Int((p * Double(o.text.count)).rounded(.down)) : nil
-        return overlayContent(o, width: size.width, shown: shown).map { (o, p, $0) }
+        return overlayContent(o, width: size.width, shown: shown).map { (o, p, $0, poses?[k] ?? .rest) }
     }
     guard !drawn.isEmpty, size.width >= 1, size.height >= 1 else { return nil }
     let format = UIGraphicsImageRendererFormat()
@@ -263,20 +265,45 @@ func overlayImage(_ overlays: [Overlay], size: CGSize, time: Double? = nil) -> C
     format.opaque = false
     return UIGraphicsImageRenderer(size: size, format: format).image { context in
         let cg = context.cgContext
-        for (o, p, content) in drawn {
+        for (o, p, content, pose) in drawn {
             let ease = 1 - pow(1 - p, 3) // ease-out cubic
             cg.saveGState()
-            cg.translateBy(x: o.center.x * size.width, y: o.center.y * size.height)
+            cg.translateBy(x: (o.center.x + pose.dx) * size.width, y: (o.center.y + pose.dy) * size.height)
+            cg.rotate(by: pose.rotation)
+            cg.scaleBy(x: pose.scaleX, y: pose.scaleY)
+            var alpha = pose.opacity
             switch o.animation {
-            case .fade: cg.setAlpha(ease)
-            case .slideUp: cg.setAlpha(ease); cg.translateBy(x: 0, y: (1 - ease) * size.height * 0.08)
+            case .fade: alpha *= ease
+            case .slideUp: alpha *= ease; cg.translateBy(x: 0, y: (1 - ease) * size.height * 0.08)
             case .pop: // grows from nothing with a small overshoot
                 let c = 1.7, q = p - 1, scale = max(1 + (c + 1) * pow(q, 3) + c * pow(q, 2), 0.001)
-                cg.setAlpha(min(1, p * 4))
+                alpha *= min(1, p * 4)
                 cg.scaleBy(x: scale, y: scale)
-            case .none, .typewriter, .roll: break
+            case .none, .typewriter, .roll, .countdown: break
             }
+            cg.setAlpha(alpha)
             cg.rotate(by: o.rotation * .pi / 180)
+            if o.animation == .countdown, p < 1 { // a film leader: 3, 2, 1 in a sweeping ring, then the text flashes in
+                let secs = p * o.animationLength
+                if secs < 0.75 {
+                    var digit = o
+                    digit.text = String(3 - Int(secs / 0.25))
+                    let r = max(content.size.width, content.size.height) * 0.6, sweep = secs.truncatingRemainder(dividingBy: 0.25) / 0.25
+                    cg.setFillColor(UIColor(white: 1, alpha: 0.25).cgColor)
+                    cg.move(to: .zero)
+                    cg.addArc(center: .zero, radius: r, startAngle: -.pi / 2, endAngle: -.pi / 2 + 2 * .pi * sweep, clockwise: false)
+                    cg.closePath()
+                    cg.fillPath()
+                    cg.setStrokeColor(UIColor(white: 1, alpha: 0.85).cgColor)
+                    cg.setLineWidth(r * 0.05)
+                    cg.strokeEllipse(in: CGRect(x: -r, y: -r, width: 2 * r, height: 2 * r))
+                    cg.strokeLineSegments(between: [CGPoint(x: -r, y: 0), CGPoint(x: r, y: 0), CGPoint(x: 0, y: -r), CGPoint(x: 0, y: r)])
+                    overlayContent(digit, width: size.width)?.draw()
+                    cg.restoreGState()
+                    continue
+                }
+                cg.setAlpha(alpha * (Int(secs * 30) % 2 == 0 ? 1 : 0.55)) // flashes as it lands
+            }
             if o.animation == .roll, p < 1 { // inside its own box, the number before moves up and out as this one comes in
                 let h = content.size.height
                 cg.clip(to: CGRect(x: -content.size.width, y: -h / 2, width: 2 * content.size.width, height: h))
@@ -311,13 +338,24 @@ struct OverlayLayer: View {
     @Binding var selected: UUID?
     let size: CGSize
     var playStart: Date? // set while the entrance animations play; otherwise the finished state shows
+    var motion: (poses: [Pose], time: Double?)? // the collage's choreography: each overlay's pose, and its clock while it plays
     let edit: (UUID) -> Void
     @Environment(\.displayScale) private var scale
     @GestureState private var start: Overlay? // the overlay as it was when the current gesture began
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            if let playStart {
+            if let motion, playStart == nil {
+                ForEach(Array(overlays.enumerated()), id: \.element.id) { k, o in // each its own layer, moved as the exporter moves it
+                    let p = motion.poses.indices.contains(k) ? motion.poses[k] : .rest, c = CGPoint(x: o.center.x * size.width, y: o.center.y * size.height)
+                    // Drawn again only while its entrance plays; then the same image just moves.
+                    OverlayImage(overlay: o, size: size, time: motion.time.flatMap { $0 < o.animationLength ? $0 : nil })
+                        .scaleEffect(x: p.scaleX, y: p.scaleY, anchor: UnitPoint(x: o.center.x, y: o.center.y))
+                        .rotationEffect(.radians(p.rotation), anchor: UnitPoint(x: c.x / max(size.width, 1), y: c.y / max(size.height, 1)))
+                        .offset(x: p.dx * size.width, y: p.dy * size.height)
+                        .opacity(p.opacity)
+                }
+            } else if let playStart {
                 TimelineView(.animation) { context in drawing(time: context.date.timeIntervalSince(playStart)) }
             } else {
                 drawing(time: nil)
@@ -395,6 +433,20 @@ struct OverlayLayer: View {
     }
 }
 
+/// One overlay drawn by overlayImage over a canvas of `size` points.
+private struct OverlayImage: View {
+    let overlay: Overlay
+    let size: CGSize
+    let time: Double?
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        if let image = overlayImage([overlay], size: CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded()), time: time) {
+            Image(decorative: image, scale: scale).resizable().frame(width: size.width, height: size.height).allowsHitTesting(false)
+        }
+    }
+}
+
 /// Edits an emoji or shape sticker: which one, its colour, placement, size and entrance; Delete removes it. Text
 /// overlays use TextPanel.
 struct OverlayEditor: View {
@@ -461,7 +513,7 @@ private struct AnimationRow: View {
         HStack {
             // Not $overlay.animation: that's Binding's own animation(_:).
             Picker("Animation", selection: Binding(get: { overlay.animation }, set: { overlay.animation = $0 })) {
-                ForEach(Overlay.Animation.allCases.filter { ($0 != .typewriter && $0 != .roll) || overlay.kind == .text }, id: \.self) { Text($0.rawValue) }
+                ForEach(Overlay.Animation.allCases.filter { ![.typewriter, .roll, .countdown].contains($0) || overlay.kind == .text }, id: \.self) { Text($0.rawValue) }
             }
             .accessibilityIdentifier("overlayAnimation")
             Button("Play", systemImage: "play.fill") { play() }

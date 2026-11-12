@@ -573,8 +573,9 @@ final class ExportTests: XCTestCase {
         let clip = try await makeVideo(colors, look: movingNoise)
         defer { try? FileManager.default.removeItem(at: clip) }
         let items = try await Array(repeating: clip, count: 12).asyncMap { try await CollageItem(video: $0) }
-        let s = Recap.apply(.reveal, to: DesignState(items: items, layout: Recap.grid, free: nil, style: CollageStyle(), overlays: []), aspect: .story, year: 2026).state
+        var s = Recap.apply(.reveal, to: DesignState(items: items, layout: Recap.grid, free: nil, style: CollageStyle(), overlays: []), aspect: .story, year: 2026).state
         XCTAssertEqual(s.style.start, .oneByOne)
+        s.style.motion = nil // the clips' own timing, without the cells popping in
         let canvas = CanvasAspect.story.size
         let out = try await exportLivePhoto(items: s.items, layout: .grid(Recap.grid.rects), canvas: canvas, style: s.style, overlays: s.overlays)
         defer { for url in [out.photo, out.video] { try? FileManager.default.removeItem(at: url) } }

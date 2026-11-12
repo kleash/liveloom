@@ -188,7 +188,7 @@ extension FreeTemplate.Family {
 // MARK: Generators
 
 /// A value in 0..<1 from a fixed sequence (splitmix64 of `i` and `salt`): the "random" tilts and nudges.
-private func seeded(_ i: Int, _ salt: Int) -> CGFloat {
+func seeded(_ i: Int, _ salt: Int) -> CGFloat {
     var z = UInt64(truncatingIfNeeded: i &* 7919 &+ salt &* 104_729) &+ 0x9E37_79B9_7F4A_7C15
     z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
     z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB

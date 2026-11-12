@@ -244,6 +244,7 @@ final class OverlayTests: XCTestCase {
             let finished = try XCTUnwrap(overlayImage([still], size: size)).dataProvider?.data as Data?
             XCTAssertEqual(overlayImage([o], size: size, time: 1.5)?.dataProvider?.data as Data?, finished, "\(animation) at 1.5 s")
             XCTAssertEqual(overlayImage([o], size: size)?.dataProvider?.data as Data?, finished, "\(animation) with no time is finished")
+            guard animation != .countdown else { continue } // a film leader shows its 3 at once
             // A quarter in, not half: pop overshoots past full size around the middle.
             let start = ink(overlayImage([o], size: size, time: 0)), early = ink(overlayImage([o], size: size, time: o.animationLength / 4))
             let end = ink(overlayImage([still], size: size))

@@ -834,6 +834,7 @@ struct ContentView: View {
     private func startOver() {
         removeFiles(items + heldItems)
         recap = nil
+        style.motion = nil // the Recap's choreography goes with it
         undo = nil
         designs = DesignHistory()
         designNote = ""
@@ -1007,17 +1008,29 @@ struct ContentView: View {
             let size = geo.size, collage = collage
             let placed = placedCells(collage, in: size, style: style) // as the exports place them
             let backdrop: Backdrop = if case .free(let t) = collage { t.backdrop } else { Backdrop(top: style.background) }
+            // The choreography on the exporter's clock, looped; settled while editing and under Reduce Motion.
+            let moving = style.motion != nil && playing, duration = collageDuration(items, length: length, motion: style.motion)
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: !moving)) { tl in
+            let t = previewTime(elapsed: tl.date.timeIntervalSinceReferenceDate, duration: duration, reduceMotion: !moving)
+            let pose = poses(style.motion, cells: motionFrames(placed, count: items.count, canvas: size), overlays: overlays, t: t, cover: coverTime(duration))
             ZStack(alignment: .topLeading) {
                 BackdropView(top: backdrop.top, bottom: backdrop.bottom, size: size)
+                if style.motion != nil { motionCanvas(over: false, t: t, duration: duration) }
                 ForEach(placed.filter { items.indices.contains($0.item) }.map { (id: items[$0.item].id, cell: $0) }, id: \.id) { entry in
                     let p = entry.cell, i = p.item, cell = p.photo
-                    let item = items[i]
+                    let item = items[i], cellPose = pose.cells.indices.contains(i) ? pose.cells[i] : .rest
                     let image = CroppedImage(image: item.shown, zoom: item.zoom, offset: item.offset, size: cell.size) {
                         if playing, let proxy = proxies[item.id] {
                             LoopingPlayer(url: proxy, range: item.trimRange, look: item, fill: true).id(item.playbackKey)
                         }
                     }
-                        .overlay { if item.caption.onFrame != true { CaptionOverlay(caption: clearOfMark(item.caption, area: cell, canvas: size, mark: style.mark), size: cell.size) } }
+                        .scaleEffect(cellPose.zoom)
+                        .opacity(cellPose.contentOpacity)
+                        .overlay {
+                            if item.caption.onFrame != true {
+                                CaptionOverlay(caption: clearOfMark(item.caption, area: cell, canvas: size, mark: style.mark), size: cell.size, reveal: cellPose.reveal)
+                            }
+                        }
                         .overlay {
                             if arranging { // dimmed, with a band sweeping across the collage while Claude works
                                 Color.black.opacity(0.35)
@@ -1032,7 +1045,9 @@ struct ContentView: View {
                                     .frame(minWidth: 30, minHeight: 30).background(from == i ? .yellow : .white, in: Circle())
                             }
                         }
-                    PlacedCellView(cell: p, caption: item.caption.onFrame == true ? clearOfMark(item.caption, area: p.frame, canvas: size, mark: style.mark) : nil) { image }
+                    PlacedCellView(cell: p, caption: item.caption.onFrame == true ? clearOfMark(item.caption, area: p.frame, canvas: size, mark: style.mark) : nil,
+                                   pose: cellPose, canvas: size) { image }
+                        .zIndex(cellPose.z)
                         .onTapGesture {
                             if let from = swapFrom {
                                 _ = swap(from, i)
@@ -1059,6 +1074,7 @@ struct ContentView: View {
                         .accessibilityAction(named: "Swap with next cell") { _ = swap(i, (i + 1) % items.count) }
                         .accessibilityIdentifier("cell-\(i)")
                 }
+                if style.motion != nil { motionCanvas(over: true, t: t, duration: duration).zIndex(1000) }
                 if free == nil { // the grid lies in what the title space leaves
                     let ts = style.titleSpace, top = ts.top(style.titleSpaceSize)
                     let band = CGSize(width: size.width, height: size.height * (1 - top - ts.bottom(style.titleSpaceSize)))
@@ -1089,8 +1105,11 @@ struct ContentView: View {
                     OverlayLayer(overlays: .constant([liveloomMark(canvas: aspect.size)]), selected: .constant(nil), size: size) { _ in }
                         .allowsHitTesting(false)
                         .accessibilityHidden(true)
+                        .zIndex(2000)
                 }
-                OverlayLayer(overlays: $overlays, selected: $selectedOverlay, size: size, playStart: overlayPlay) { edit($0) }
+                OverlayLayer(overlays: $overlays, selected: $selectedOverlay, size: size, playStart: overlayPlay,
+                             motion: style.motion == nil ? nil : (pose.overlays, moving ? t : nil)) { edit($0) }
+                    .zIndex(2000) // over the cells, whatever order the choreography draws them in
                     .task(id: overlayPlay) { // back to the finished state once every entrance is done
                         guard overlayPlay != nil else { return }
                         try? await Task.sleep(for: .seconds((overlays.map(\.animationLength).max() ?? 0) + 0.4))
@@ -1101,8 +1120,18 @@ struct ContentView: View {
                                  placed: p, canvas: size)
                 }
             }
+            }
         }
         .aspectRatio(aspect.size.width / aspect.size.height, contentMode: .fit)
+    }
+
+    /// The choreography's own layer (confetti, light leaks, the calendar block), drawn as the exporter draws it.
+    private func motionCanvas(over: Bool, t: Double, duration: Double) -> some View {
+        Canvas { ctx, size in
+            ctx.withCGContext { drawMotionLayer(style.motion, over: over, t: t, cover: coverTime(duration), size: size, in: $0) }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     /// Adjust mode on a cell: a drag pans the photo in its cell and a pinch zooms it, as the editor's crop does.
@@ -1210,6 +1239,7 @@ struct ContentView: View {
             designNote = ""
             claudeNote = ""
             recap = nil
+            style.motion = nil
             if let recapPending { applyRecap(recapPending) }
         }
         recapPending = nil

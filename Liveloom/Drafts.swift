@@ -30,12 +30,13 @@ struct Draft: Codable {
     var titleSpaceSize: CGFloat? // absent in drafts saved before its size could be set (they had 14%)
     var mark: Bool? // absent in drafts saved before the mark (off)
     var start: CollageStyle.Start? // absent in drafts saved before One by one (together)
+    var motion: Motion? // absent for a still collage and in older drafts
 
     var folder: URL { draftsFolder.appendingPathComponent(id.uuidString) }
     var style: CollageStyle {
         CollageStyle(spacing: spacing, cornerRadius: cornerRadius,
                      background: CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, components: background) ?? UIColor.black.cgColor,
-                     titleSpace: titleSpace ?? .none, titleSpaceSize: titleSpaceSize ?? TitleSpace.oldSize, mark: mark ?? false, start: start ?? .together)
+                     titleSpace: titleSpace ?? .none, titleSpaceSize: titleSpaceSize ?? TitleSpace.oldSize, mark: mark ?? false, start: start ?? .together, motion: motion)
     }
 }
 
@@ -52,7 +53,7 @@ func saveDraft(id: UUID? = nil, items: [CollageItem], layout: Layout, aspect: Ca
                       cornerRadius: style.cornerRadius,
                       background: style.background.converted(to: sRGB, intent: .defaultIntent, options: nil)?.components ?? [0, 0, 0, 1],
                       quality: quality, length: length, overlays: overlays, template: template, titleSpace: style.titleSpace,
-                      titleSpaceSize: style.titleSpaceSize, mark: style.mark, start: style.start)
+                      titleSpaceSize: style.titleSpaceSize, mark: style.mark, start: style.start, motion: style.motion)
     let folder = draft.folder
     try fm.createDirectory(at: folder, withIntermediateDirectories: true)
     do {
