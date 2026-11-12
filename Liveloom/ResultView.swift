@@ -12,6 +12,11 @@ struct ResultView: View {
     let aspect: CGFloat // canvas width / height
     let status: String
     var makeAnother: () -> Void = {}
+    /// What next, for a Live Photo: the wording lives here only.
+    static let liveTips: [(symbol: String, text: String)] = [
+        ("play.square.stack", "Post it moving: in apps that support Live Photos, pick it from your gallery for your Story and choose the looping effect."),
+        ("message.fill", "Send it to the people in it — Messages keeps it Live."),
+    ]
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var livePhoto: PHLivePhoto?
@@ -50,6 +55,16 @@ struct ResultView: View {
                 .buttonBorderShape(.capsule)
                 .controlSize(.large)
                 .accessibilityIdentifier("resultShare")
+                if kind == "Live Photo" {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Self.liveTips, id: \.text) { tip in
+                            Label(tip.text, systemImage: tip.symbol).font(.footnote)
+                        }
+                    }
+                    .frame(maxWidth: 420, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("resultTips")
+                }
                 HStack(spacing: 12) {
                     Button { dismiss(); makeAnother() } label: { Label("Make another", systemImage: "plus").frame(maxWidth: .infinity) }
                         .accessibilityHint("Starts a new collage; this one is in Photos.")
