@@ -613,6 +613,11 @@ final class WalkthroughUITests: XCTestCase {
         // 9d. Save as Photo, from the More menu beside Create; the buttons stay on one row
         XCTAssertEqual(el("createButton").frame.midY, el("moreExportsButton").frame.midY, accuracy: 2, "export buttons wrapped")
         createAndCheckResult("photo", menuItem: "Save as Photo", saved: "Photo saved to Photos")
+        // The preview loops its entrance (cells pop in from nothing), so the size checks below need a still collage.
+        reveal(animation)
+        animation.tap()
+        app.buttons["None"].firstMatch.tap()
+        XCTAssertTrue(el("replayMotion").waitForNonExistence(timeout: 5), "Replay stays on a still collage")
 
         // 10. Landscape
         reveal(el("pickButton"))
