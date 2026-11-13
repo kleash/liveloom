@@ -447,6 +447,7 @@ final class WalkthroughUITests: XCTestCase {
         shot("removed-one")
         let undo = el("autoArrangeUndo")
         reveal(undo)
+        sleep(1) // iPad's page sheet is still sliding away and would eat the tap
         undo.tap()
         XCTAssertTrue(el("cell-3").waitForExistence(timeout: 5), "Undo didn't bring the cell back")
         XCTAssertFalse(el("cell-4").exists)
