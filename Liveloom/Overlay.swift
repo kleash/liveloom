@@ -637,7 +637,9 @@ struct TextPanel: View {
             }
         }
         .font(.callout)
+        .frame(maxWidth: 720) // the main column's width on iPad, not spread across the screen
         .padding()
+        .frame(maxWidth: .infinity)
         .background(.bar)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("textPanel")

@@ -97,13 +97,14 @@ struct ContentView: View {
                                     panel(maxHeight: geo.size.height - 90)
                                     mainToolbar
                                 }
-                                .frame(width: min(400, geo.size.width * 0.42))
+                                .frame(width: min(400, max(360, geo.size.width * 0.42))) // the toolbar needs ~360 pt (small iPad windows, iPhone SE)
                             }
                         } else {
                             VStack(spacing: 10) {
                                 stage(layout)
-                                // A short window (iPhone Duo's cover screen, iPhone SE) keeps ~400 pt for the preview and toolbar.
-                                panel(maxHeight: max(120, min(geo.size.height * 0.42, geo.size.height - 400)))
+                                // A short window (iPhone Duo's cover screen, iPhone SE) keeps ~400 pt for the preview and toolbar; a
+                                // tall one (iPad) gives the panel no more than 380 pt, so the collage stays large.
+                                panel(maxHeight: max(120, min(geo.size.height * 0.42, geo.size.height - 400, 380)))
                                 mainToolbar
                             }
                             .frame(maxWidth: 720)
@@ -566,6 +567,7 @@ struct ContentView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollBounceBehavior(.basedOnSize)
+        .defaultScrollAnchor(.center, for: .alignment) // centred in a tall window (iPad) rather than at the top
     }
 
     /// The preview as large as fits, with its small buttons above and the status under it.
