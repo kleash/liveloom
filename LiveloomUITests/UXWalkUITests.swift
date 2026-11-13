@@ -22,9 +22,10 @@ extension WalkthroughUITests {
         // Only thumbnails on screen: the grid can extend under the privacy note above and the toolbar below.
         let visible = (0..<count).filter { let f = photos.element(boundBy: $0).frame; return f.minY > 150 && f.midY < window.maxY - 60 }
         let wanted = Array(visible.suffix(n))
-        for dy in [0.15, 0.5, 0.3] {
+        // Left of centre last: on iPhone Duo the status strip covers the right column's centres.
+        for (dx, dy) in [(0.5, 0.15), (0.5, 0.5), (0.5, 0.3), (0.25, 0.3)] {
             for i in wanted where !photos.element(boundBy: i).isSelected {
-                photos.element(boundBy: i).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy)).tap()
+                photos.element(boundBy: i).coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy)).tap()
             }
         }
         print("LL picker selected \(wanted.filter { photos.element(boundBy: $0).isSelected }.count) of \(n)")
@@ -139,6 +140,7 @@ extension WalkthroughUITests {
         timed("add-text-to-panel", { el("addOverlay-Text").tap() }, until: { el("textPanel").exists })
         el("textPanelText").typeText("Summer 2026")
         shot("text-typing")
+        showTextStyles()
         el("textPanelFont-Marker").tap()
         el("textPanelStyleCycle").tap()
         el("textPanelSwatch-Yellow").tap()

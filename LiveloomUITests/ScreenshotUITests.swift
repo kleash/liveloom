@@ -16,8 +16,8 @@ extension WalkthroughUITests {
         guard wanted.count == n else { return XCTFail("found \(ours.count) screenshot media, need \(n)") }
         // Picker thumbnails aren't hittable to XCUITest, so check they're on screen and tap by coordinate, as pickNewest does.
         for p in wanted where !(p.frame.minY > 150 && p.frame.midY < window.maxY - 60) { return XCTFail("\(p.label) is off screen") }
-        for dy in [0.5, 0.15] {
-            for p in wanted where !p.isSelected { p.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: dy)).tap() }
+        for (dx, dy) in [(0.5, 0.5), (0.5, 0.15), (0.25, 0.5)] { // left of centre last: iPhone Duo's status strip covers the right column
+            for p in wanted where !p.isSelected { p.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy)).tap() }
         }
         XCTAssertEqual(wanted.filter(\.isSelected).count, n, "not all screenshot media selected")
         app.buttons.matching(NSPredicate(format: "label IN %@ OR identifier IN %@", ["Done", "Add"], ["Done", "Add"])).firstMatch.tap()
@@ -59,6 +59,7 @@ extension WalkthroughUITests {
         XCTAssertTrue(el("textPanel").waitForExistence(timeout: 5))
         el("textPanelText").typeText("Island days")
         el("textPanelFont-Marker").tap()
+        showTextStyles()
         el("textPanelSwatch-Yellow").tap()
         sleep(1); raw("text")
         el("textPanelDone").tap()

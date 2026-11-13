@@ -133,6 +133,11 @@ final class WalkthroughUITests: XCTestCase {
         XCTAssertTrue(el("createButton").exists, file: file, line: line)
     }
 
+    /// Where little room is left above the keyboard (iPhone Duo's cover screen), the text panel's style rows wait behind a button.
+    func showTextStyles() {
+        if el("textPanelMore").exists { el("textPanelMore").tap(); _ = el("textPanelStyleCycle").waitForExistence(timeout: 5) }
+    }
+
     func frames() -> [CGRect] { (0..<4).map { el("cell-\($0)").frame } }
 
     /// With the text panel open the whole collage lies in the window, above the panel (and the keyboard, if shown).
@@ -174,7 +179,8 @@ final class WalkthroughUITests: XCTestCase {
         }
         shot("picker")
         // Picker cells report not-hittable (out-of-process view), so tap their centres.
-        for i in 0..<4 { photos.element(boundBy: i).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap() }
+        // Again lower left for any missed (the status strip covers the right column's centres on iPhone Duo).
+        for (dx, dy) in [(0.5, 0.5), (0.25, 0.8)] { for i in 0..<4 where !photos.element(boundBy: i).isSelected { photos.element(boundBy: i).coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy)).tap() } }
         // The confirm button moves between iOS versions (nav bar "Done", or a floating checkmark), so match it anywhere.
         let confirm = app.buttons.matching(NSPredicate(format: "label IN %@ OR identifier IN %@", ["Done", "Add"], ["Done", "Add"])).firstMatch
         guard confirm.waitForExistence(timeout: 5) else { return XCTFail("picker confirm not found\n\(app.debugDescription)") }
@@ -184,9 +190,10 @@ final class WalkthroughUITests: XCTestCase {
         for name in ["loading-a", "loading-b", "loading-c"] { shot(name) }
         // The loading view may already be gone; if it's still there it announces the count as one element.
         let loadingCount = el("loadingCount")
-        if el("loadingView").exists, loadingCount.exists {
-            XCTAssertTrue(loadingCount.label.hasPrefix("Loading, ") && loadingCount.label.hasSuffix(" of 4 ready"), loadingCount.label)
-            print("LL loading seen: \(loadingCount.label)")
+        // snapshot() returns nil rather than failing when the view goes between the check and the read.
+        if el("loadingView").exists, let label = try? loadingCount.snapshot().label {
+            XCTAssertTrue(label.hasPrefix("Loading, ") && label.hasSuffix(" of 4 ready"), label)
+            print("LL loading seen: \(label)")
         } else {
             print("LL loading view already gone")
         }
@@ -482,6 +489,7 @@ final class WalkthroughUITests: XCTestCase {
         XCTAssertEqual(overlayText.value as? String, "Hello there")
         assertPreviewAbovePanel()
         shot("text-panel-typing")
+        showTextStyles()
         for id in ["textPanelFont", "textPanelSize", "textPanelColor", "textPanelDelete", "textPanelHeader", "textPanelMiddle", "textPanelStyleCycle"] {
             XCTAssertTrue(el(id).exists, "\(id) missing")
         }
