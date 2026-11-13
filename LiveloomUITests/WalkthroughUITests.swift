@@ -34,7 +34,8 @@ final class WalkthroughUITests: XCTestCase {
     func reveal(_ e: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         let panel = el("panelScroll")
         for _ in 0..<10 {
-            guard e.exists, panel.exists, !e.isHittable else { break }
+            // A hittable control can still be cut off at the panel's edge (iPhone Duo's 160 pt panel), so its frame decides.
+            guard e.exists, panel.exists else { break }
             // Only the panel's content can be out of view (a cell under a sticker isn't hittable either, but is in view).
             let id = e.identifier
             if !id.isEmpty, panel.descendants(matching: .any).matching(identifier: id).count == 0 { break }
@@ -44,6 +45,7 @@ final class WalkthroughUITests: XCTestCase {
             let start = panel.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5))
             start.press(forDuration: 0.05, thenDragTo: panel.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5 + dy / p.height)),
                         withVelocity: .slow, thenHoldForDuration: 0.3)
+            if e.frame == f { break } // at the panel's end
         }
         XCTAssertTrue(e.exists && (e.isHittable || window.contains(e.frame)), "\(e) not reachable", file: file, line: line)
     }
