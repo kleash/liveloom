@@ -3,7 +3,7 @@ Cada celda se reproduce: elige de 2 a 12 momentos, escoge un diseño y Liveloom 
 Guárdalo como Live Photo, como video o como foto fija. Sin cuenta, sin anuncios y sin rastreo.
 
 ¿POR QUÉ UNA LIVE PHOTO?
-Liveloom guarda el collage como una Live Photo auténtica: una foto fija unida a su movimiento, igual que una tomada con la Cámara. Las apps compatibles con Live Photos la reconocen como tal, así que se reproduce cuando la mantienes presionada en Fotos y conserva su movimiento cuando la compartes en apps que aceptan Live Photos. ¿Prefieres un clip? Guárdalo como video. ¿Necesitas una imagen fija? Guarda el fotograma de portada como foto.
+Liveloom guarda el collage como una Live Photo auténtica: una foto fija unida a su movimiento, igual que una tomada con la Cámara. Se reproduce al mantenerla presionada en Fotos y conserva su movimiento al compartirla en apps que aceptan Live Photos. ¿Prefieres un clip? Guárdalo como video. ¿Necesitas una imagen fija? Guarda el fotograma de portada como foto.
 
 DISEÑOS Y PLANTILLAS
 • Cuadrículas pensadas para la cantidad de elementos que elegiste, además de tus propios diseños guardados
@@ -28,11 +28,19 @@ TEXTO, EMOJI Y STICKERS
 • Arrástralos, pellízcalos y gíralos donde quieras, o coloca el texto en el encabezado, al centro o al pie
 • Animaciones de entrada: desvanecer, deslizar hacia arriba, pop y máquina de escribir
 
+RECAP 2026
+• Tus doce meses en un collage animado: mes a mes, photo dump, rollo de película o calendario que se arranca
+• Un Recap Reel y una portada para tus historias destacadas
+
+ANIMA CUALQUIER COLLAGE
+• Las fotos aparecen, caen, se deslizan o giran al inicio
+• Elige la duración, el retraso y la velocidad
+
 EXPORTA
 • Live Photo, video o foto fija
 • HD, o 4K con HEVC
 • 3, 5, 10, 15 o 30 segundos; los clips más cortos se repiten en bucle
-• Una vista previa en movimiento muestra el collage tal como se reproducirá
+• Vista previa en movimiento, tal como se reproducirá
 • Borradores: guarda un collage y retómalo después
 
 OPCIONAL: DISEÑA CON CLAUDE
