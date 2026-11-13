@@ -187,6 +187,8 @@ struct EmptyHero<Pick: View>: View {
         layout {
             DayBands()
                 .frame(maxWidth: wide ? 260 : 230, maxHeight: wide ? 300 : 360)
+                // A short window (iPhone Duo's cover screen, a small iPad window) shrinks it, so Choose photos stays in view.
+                .containerRelativeFrame(.vertical) { h, _ in min(h * (wide ? 0.9 : 0.45), wide ? 300 : 360) }
                 .rotationEffect(.degrees(-3))
                 .shadow(color: .loomMagenta.opacity(0.45), radius: 30, y: 10)
             VStack(spacing: 16) {

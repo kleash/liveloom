@@ -102,7 +102,8 @@ struct ContentView: View {
                         } else {
                             VStack(spacing: 10) {
                                 stage(layout)
-                                panel(maxHeight: geo.size.height * 0.42)
+                                // A short window (iPhone Duo's cover screen, iPhone SE) keeps ~400 pt for the preview and toolbar.
+                                panel(maxHeight: max(120, min(geo.size.height * 0.42, geo.size.height - 400)))
                                 mainToolbar
                             }
                             .frame(maxWidth: 720)

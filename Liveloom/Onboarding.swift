@@ -107,7 +107,8 @@ private struct SaveArt: View {
         HStack(spacing: 22) {
             RoundedRectangle(cornerRadius: 30, style: .continuous)
                 .fill(.black)
-                .frame(width: 150, height: 290)
+                .aspectRatio(150 / 290, contentMode: .fit)
+                .frame(maxWidth: 150, minHeight: 180, maxHeight: 290) // shrinks on a short screen (iPhone Duo's cover) so the art stays
                 .overlay { DemoCollage(interval: 2.4).padding(8) }
                 .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).stroke(.white.opacity(0.5), lineWidth: 3))
             VStack(spacing: 18) {
