@@ -61,7 +61,7 @@ for (raw, name, headline, sub) in shots {
     let scale = min(maxH / CGFloat(shot.height), maxW / CGFloat(shot.width))
     let sw = CGFloat(shot.width) * scale, sh = CGFloat(shot.height) * scale
     let screen = CGRect(x: (w - sw) / 2, y: bottom + bezel, width: sw, height: sh)
-    let radius = min(sw, sh) * (sw / sh < 0.6 ? 0.11 : 0.045) // phone vs. tablet corners
+    let radius = min(sw, sh) * (sw / sh < 0.72 ? 0.11 : 0.045) // phone (iPhone Duo's cover screen too) vs. tablet corners
     let body = CGPath(roundedRect: screen.insetBy(dx: -bezel, dy: -bezel), cornerWidth: radius + bezel, cornerHeight: radius + bezel, transform: nil)
     ctx.setShadow(offset: CGSize(width: 0, height: -bezel), blur: bezel * 3, color: CGColor(gray: 0, alpha: 0.45))
     ctx.addPath(body); ctx.setFillColor(CGColor(gray: 0.07, alpha: 1)); ctx.fillPath()

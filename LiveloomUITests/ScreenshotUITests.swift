@@ -8,18 +8,37 @@ extension WalkthroughUITests {
         let all = app.images.matching(identifier: "PXGGridLayout-Info")
         guard all.firstMatch.waitForExistence(timeout: 60) else { return XCTFail("picker photos not found") }
         sleep(3)
-        let ours = (0..<all.count).map { all.element(boundBy: $0) }
-            .filter { $0.label.hasPrefix("Live Photo") && $0.label.contains("December")
-                && $0.label.range(of: #"\b(19|20)\d\d\b"#, options: .regularExpression) == nil }
-        // The grid lists newest first; a burst within a minute could tie, but the media are a minute apart.
-        let wanted = Array(ours.prefix(n).reversed())
-        guard wanted.count == n else { return XCTFail("found \(ours.count) screenshot media, need \(n)") }
-        // Picker thumbnails aren't hittable to XCUITest, so check they're on screen and tap by coordinate, as pickNewest does.
-        for p in wanted where !(p.frame.minY > 150 && p.frame.midY < window.maxY - 60) { return XCTFail("\(p.label) is off screen") }
-        for (dx, dy) in [(0.5, 0.5), (0.5, 0.15), (0.25, 0.5)] { // left of centre last: iPhone Duo's status strip covers the right column
-            for p in wanted where !p.isSelected { p.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy)).tap() }
+        func ours() -> [String] {
+            (0..<all.count).compactMap { try? all.element(boundBy: $0).snapshot().label }
+                .filter { $0.hasPrefix("Live Photo") && $0.contains("December")
+                    && $0.range(of: #"\b(19|20)\d\d\b"#, options: .regularExpression) == nil }
         }
-        XCTAssertEqual(wanted.filter(\.isSelected).count, n, "not all screenshot media selected")
+        func onScreen(_ e: XCUIElement) -> Bool { e.exists && e.frame.minY > 150 && e.frame.midY < window.maxY - 60 }
+        // Scrolls the grid by `dy` points (negative: on to older items); vertical drags scroll, they don't select.
+        func scroll(_ dy: CGFloat) {
+            let c = app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.55))
+            c.press(forDuration: 0.01, thenDragTo: c.withOffset(CGVector(dx: 0, dy: dy)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        // The grid lists newest first, the media a minute apart. A short screen (iPhone Duo) holds fewer than 12, so scroll on
+        // to older ones until `n` are known; each new find is older than the ones before it.
+        var labels: [String] = []
+        for _ in 0..<4 {
+            for l in ours() where !labels.contains(l) { labels.append(l) }
+            if labels.count >= n { break }
+            scroll(-250)
+        }
+        guard labels.count >= n else { return XCTFail("found \(labels.count) screenshot media, need \(n)") }
+        // Oldest first: the pick order is the cell order. Picker thumbnails aren't hittable to XCUITest, so each is brought on
+        // screen and tapped by coordinate, as pickNewest does.
+        for label in labels.prefix(n).reversed() {
+            let p = all.matching(NSPredicate(format: "label == %@", label)).firstMatch
+            for _ in 0..<4 where !onScreen(p) { scroll(p.exists && p.frame.midY > window.midY ? -150 : 150) }
+            guard onScreen(p) else { return XCTFail("\(label) is off screen") }
+            for (dx, dy) in [(0.5, 0.5), (0.5, 0.15), (0.25, 0.5)] where !p.isSelected { // left of centre last: the Duo's status strip
+                p.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy)).tap()
+            }
+            guard p.isSelected else { return XCTFail("\(label) not selected") }
+        }
         app.buttons.matching(NSPredicate(format: "label IN %@ OR identifier IN %@", ["Done", "Add"], ["Done", "Add"])).firstMatch.tap()
     }
 
@@ -89,7 +108,7 @@ extension WalkthroughUITests {
         XCTAssertTrue(el("cell-11").waitForExistence(timeout: 180), "12 cells did not appear")
         sleep(3)
         el("recapDesign-photoDump").tap()
-        sleep(4); raw("recap-designs")
+        sleep(8); raw("recap-designs") // the photos fly in for a few seconds; slower on a busy simulator
         el("recapDesign-tearOff").tap()
         for (i, ms) in [300, 300, 300, 300, 300, 400, 400].enumerated() { usleep(useconds_t(ms * 1000)); raw("recap-tearing-\(i)") }
         sleep(5); raw("recap-tearoff")

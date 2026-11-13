@@ -49,9 +49,27 @@ saved Recap Live Photo's 3 s video, 360 × 640, looping).
 
 No App Preview video: the Recap flow passes through the system photo picker, which shows the whole simulator library.
 
+### iPhone Duo
+
+The same eight in `iphone-duo/` at **1398 × 2034**, the Duo's outer (cover) display in portrait, the size the simulator's
+screenshots come out at. Apple's [Screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications)
+list iPhone Duo as 1398 × 2034 / 2034 × 1398 (outer display) or 2007 × 2853 / 2853 × 2007 (inner display), required from
+April 2027 for apps built with the iOS 27.1 SDK or later. The App Store Connect API has no display type for it yet:
+[ScreenshotDisplayType](https://developer.apple.com/documentation/appstoreconnectapi/screenshotdisplaytype) still ends at
+`APP_IPHONE_67`, and Apple says upload support for iPhone Duo comes later this year
+([forum](https://developer.apple.com/forums/thread/845505)); upload these by hand in App Store Connect once it takes them.
+
+The simulator (iPhone Duo, iOS 27.2) opens folded, on the 466 × 678 pt outer display, and `simctl` has no fold command
+(`simctl io <udid> screenConfig --display=primary power off` only blanks that screen), so the inner display can't be shot.
+Steps as below with the Duo's udid, then `swift scripts/frame-screenshots.swift /tmp/ll-raw/duo appstore/screenshots/iphone-duo 1398 2034`.
+The Duo's status bar sits in a strip on the right of the screen, not along the top. Its picker shows about nine
+thumbnails at a time, so the test scrolls the grid to find all twelve. On a new Duo simulator the Photos permission needs
+the TCC workaround once: `xcrun simctl privacy <udid> grant photos com.kleash.liveloom` (and `photos-add`), shut down,
+`sqlite3 .../data/Library/TCC/TCC.db "update access set auth_version=2 where service='kTCCServicePhotos' and client='com.kleash.liveloom'"`, boot.
+
 ### Regenerating
 
-One simulator booted at a time (iPhone 17 Pro Max, then iPad Pro 13-inch (M5)); for each:
+One simulator booted at a time (iPhone 17 Pro Max, iPad Pro 13-inch (M5), iPhone Duo); for each:
 
 1. `xcrun simctl boot <udid>`, `xcrun simctl uninstall <udid> com.kleash.liveloom` (a fresh install; the Photos
    permission survives it), and the clean status bar:
@@ -66,7 +84,8 @@ One simulator booted at a time (iPhone 17 Pro Max, then iPad Pro 13-inch (M5)); 
    flag, so normal UI test runs don't take screenshots).
 4. The Recap preview replays its tear now and then: copy the best mid-tear `recap-tearing-N.png` to `recap-tearing.png`
    (and a settled one over `recap-tearoff.png` if it caught a tear), then
-   `swift scripts/frame-screenshots.swift /tmp/ll-raw/iphone appstore/screenshots/iphone-6.9 1320 2868` (iPad: `ipad-13 2064 2752`).
+   `swift scripts/frame-screenshots.swift /tmp/ll-raw/iphone appstore/screenshots/iphone-6.9 1320 2868` (iPad: `ipad-13 2064 2752`;
+   iPhone Duo: `iphone-duo 1398 2034`).
 5. `xcrun simctl status_bar <udid> clear`, `xcrun simctl shutdown <udid>`.
 
 Docs: `swift scripts/make-hero.swift docs/assets/hero.png 1100 <iphone 01, 06, 02>`; `sips -Z 1200` of the raw `hero`,

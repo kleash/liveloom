@@ -12,3 +12,4 @@ ScreenshotMedia/
 # Generated App Store screenshots (regenerate with appstore/screenshots.md; uploaded to App Store Connect, not kept in git)
 appstore/screenshots/iphone-6.9/
 appstore/screenshots/ipad-13/
+appstore/screenshots/iphone-duo/
