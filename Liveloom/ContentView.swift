@@ -285,21 +285,24 @@ struct ContentView: View {
 
     /// The text panel under a preview that shrinks to fit above it and the keyboard, so the whole collage stays in view.
     private func textEditor(_ target: TextTarget, _ layout: Layout) -> some View {
-        VStack(spacing: 0) {
-            preview(layout).allowsHitTesting(false).padding(8).frame(maxWidth: .infinity, maxHeight: .infinity)
-            switch target {
-            case .overlay(let id):
-                // By id, not index: a deleted overlay's binding may still be read once. An edit by hand makes it the user's.
-                TextPanel(target: .overlay(Binding(get: { overlays.first { $0.id == id } ?? Overlay() }, set: { o in
-                    if let k = overlays.firstIndex(where: { $0.id == id }) { overlays[k] = o; overlays[k].byClaude = nil }
-                })), centerY: { Overlay.centerY($0, titleSpace: style.titleSpace, size: style.titleSpaceSize) }, play: { overlayPlay = Date() },
-                          delete: { overlays.removeAll { $0.id == id }; editingText = nil },
-                          done: { overlays.removeAll { $0.id == id && $0.isBlank }; editingText = nil }) // nothing typed: no stray text
-            case .caption(let id):
-                TextPanel(target: .caption(Binding(get: { items.first { $0.id == id }?.caption ?? Caption() }, set: { c in
-                    if let k = items.firstIndex(where: { $0.id == id }) { items[k].caption = c }
-                })), delete: { if let k = items.firstIndex(where: { $0.id == id }) { items[k].caption.text = "" }; editingText = nil },
-                          done: { editingText = nil })
+        GeometryReader { geo in
+            let compact = geo.size.height < 450 // above the keyboard on iPhone Duo's cover screen, iPhone SE or in landscape
+            VStack(spacing: 0) {
+                preview(layout).allowsHitTesting(false).padding(8).frame(maxWidth: .infinity, maxHeight: .infinity)
+                switch target {
+                case .overlay(let id):
+                    // By id, not index: a deleted overlay's binding may still be read once. An edit by hand makes it the user's.
+                    TextPanel(target: .overlay(Binding(get: { overlays.first { $0.id == id } ?? Overlay() }, set: { o in
+                        if let k = overlays.firstIndex(where: { $0.id == id }) { overlays[k] = o; overlays[k].byClaude = nil }
+                    })), centerY: { Overlay.centerY($0, titleSpace: style.titleSpace, size: style.titleSpaceSize) }, play: { overlayPlay = Date() },
+                              delete: { overlays.removeAll { $0.id == id }; editingText = nil },
+                              done: { overlays.removeAll { $0.id == id && $0.isBlank }; editingText = nil }, compact: compact) // nothing typed: no stray text
+                case .caption(let id):
+                    TextPanel(target: .caption(Binding(get: { items.first { $0.id == id }?.caption ?? Caption() }, set: { c in
+                        if let k = items.firstIndex(where: { $0.id == id }) { items[k].caption = c }
+                    })), delete: { if let k = items.firstIndex(where: { $0.id == id }) { items[k].caption.text = "" }; editingText = nil },
+                              done: { editingText = nil }, compact: compact)
+                }
             }
         }
         .background { LoomBackdrop() }

@@ -537,6 +537,7 @@ struct TextPanel: View {
     var play: () -> Void = {}
     let delete: () -> Void
     let done: () -> Void
+    var compact = false // little room above the keyboard: while typing, the style rows wait behind one button
     @FocusState private var typing: Bool
 
     var body: some View {
@@ -564,69 +565,75 @@ struct TextPanel: View {
                 }
             }
             .accessibilityIdentifier("textPanelFont")
-            HStack(spacing: 12) {
-                Button { style.wrappedValue = style.wrappedValue.next } label: { stylePreview }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Next style")
-                    .accessibilityValue(style.wrappedValue.rawValue)
-                    .accessibilityIdentifier("textPanelStyleCycle")
-                Picker("Style", selection: style) { ForEach(Overlay.Background.allCases, id: \.self) { Text($0.rawValue) } }
-                    .pickerStyle(.menu)
-                    .fixedSize() // never wraps mid-word at large text sizes
-                    .accessibilityIdentifier("textPanelStyle")
-                Button("Alignment", systemImage: align.wrappedValue.symbol) { align.wrappedValue = align.wrappedValue.next }
-                    .labelStyle(.iconOnly)
-                    .accessibilityValue(align.wrappedValue.rawValue)
-                    .accessibilityIdentifier("textPanelAlign")
-                switch target {
-                case .overlay(let o): // small and large letters at its ends say what it sizes
-                    Slider(value: o.size, in: 0.02...0.6) { Text("Size") } minimumValueLabel: { Image(systemName: "textformat.size.smaller") }
-                        maximumValueLabel: { Image(systemName: "textformat.size.larger") }
-                        .accessibilityLabel("Size").accessibilityIdentifier("textPanelSize")
-                case .caption(let c):
-                    Picker("Size", selection: c.size) { ForEach(Caption.Size.allCases, id: \.self) { Text($0.rawValue) } }
-                        .pickerStyle(.segmented).accessibilityIdentifier("textPanelSize")
-                }
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
-                    ForEach(Overlay.swatches, id: \.hex) { swatch in
-                        let selected = color.wrappedValue == swatch.hex
-                        Button { color.wrappedValue = swatch.hex } label: {
-                            Circle().fill(Color(cgColor: cgColor(hex: swatch.hex))).frame(width: 30, height: 30)
-                                .overlay { Circle().strokeBorder(selected ? Color.accentColor : .white.opacity(0.5), lineWidth: selected ? 3 : 1) }
-                                .frame(width: 44, height: 44).contentShape(Rectangle()) // a full-size tap target
-                        }
+            if compact && typing { // the keyboard goes, and the rows come back, so the collage above keeps its room
+                Button("Style, colour and place", systemImage: "keyboard.chevron.compact.down") { typing = false }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("textPanelMore")
+            } else {
+                HStack(spacing: 12) {
+                    Button { style.wrappedValue = style.wrappedValue.next } label: { stylePreview }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(swatch.name)
-                        .accessibilityAddTraits(selected ? .isSelected : [])
-                        .accessibilityIdentifier("textPanelSwatch-\(swatch.name)")
+                        .accessibilityLabel("Next style")
+                        .accessibilityValue(style.wrappedValue.rawValue)
+                        .accessibilityIdentifier("textPanelStyleCycle")
+                    Picker("Style", selection: style) { ForEach(Overlay.Background.allCases, id: \.self) { Text($0.rawValue) } }
+                        .pickerStyle(.menu)
+                        .fixedSize() // never wraps mid-word at large text sizes
+                        .accessibilityIdentifier("textPanelStyle")
+                    Button("Alignment", systemImage: align.wrappedValue.symbol) { align.wrappedValue = align.wrappedValue.next }
+                        .labelStyle(.iconOnly)
+                        .accessibilityValue(align.wrappedValue.rawValue)
+                        .accessibilityIdentifier("textPanelAlign")
+                    switch target {
+                    case .overlay(let o): // small and large letters at its ends say what it sizes
+                        Slider(value: o.size, in: 0.02...0.6) { Text("Size") } minimumValueLabel: { Image(systemName: "textformat.size.smaller") }
+                            maximumValueLabel: { Image(systemName: "textformat.size.larger") }
+                            .accessibilityLabel("Size").accessibilityIdentifier("textPanelSize")
+                    case .caption(let c):
+                        Picker("Size", selection: c.size) { ForEach(Caption.Size.allCases, id: \.self) { Text($0.rawValue) } }
+                            .pickerStyle(.segmented).accessibilityIdentifier("textPanelSize")
                     }
-                    ColorPicker("Colour", selection: Binding(get: { cgColor(hex: color.wrappedValue) }, set: { color.wrappedValue = Overlay.hex($0) }),
-                                supportsOpacity: false)
-                        .labelsHidden()
-                        .accessibilityIdentifier("textPanelColor")
                 }
-            }
-            switch target {
-            case .overlay(let o):
-                let places = HStack {
-                    ForEach(Overlay.Place.allCases, id: \.self) { p in
-                        Button(p.rawValue) { o.wrappedValue.center = CGPoint(x: 0.5, y: centerY(p)) }.accessibilityIdentifier("textPanel\(p.rawValue)")
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 0) {
+                        ForEach(Overlay.swatches, id: \.hex) { swatch in
+                            let selected = color.wrappedValue == swatch.hex
+                            Button { color.wrappedValue = swatch.hex } label: {
+                                Circle().fill(Color(cgColor: cgColor(hex: swatch.hex))).frame(width: 30, height: 30)
+                                    .overlay { Circle().strokeBorder(selected ? Color.accentColor : .white.opacity(0.5), lineWidth: selected ? 3 : 1) }
+                                    .frame(width: 44, height: 44).contentShape(Rectangle()) // a full-size tap target
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(swatch.name)
+                            .accessibilityAddTraits(selected ? .isSelected : [])
+                            .accessibilityIdentifier("textPanelSwatch-\(swatch.name)")
+                        }
+                        ColorPicker("Colour", selection: Binding(get: { cgColor(hex: color.wrappedValue) }, set: { color.wrappedValue = Overlay.hex($0) }),
+                                    supportsOpacity: false)
+                            .labelsHidden()
+                            .accessibilityIdentifier("textPanelColor")
                     }
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                ViewThatFits(in: .horizontal) { // one row where it fits, so the collage above keeps its room
-                    HStack { places; Spacer(minLength: 0); AnimationRow(overlay: o, play: play).fixedSize() }
-                    VStack(spacing: 8) { places; AnimationRow(overlay: o, play: play).frame(maxWidth: .infinity, alignment: .leading) }
+                switch target {
+                case .overlay(let o):
+                    let places = HStack {
+                        ForEach(Overlay.Place.allCases, id: \.self) { p in
+                            Button(p.rawValue) { o.wrappedValue.center = CGPoint(x: 0.5, y: centerY(p)) }.accessibilityIdentifier("textPanel\(p.rawValue)")
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    ViewThatFits(in: .horizontal) { // one row where it fits, so the collage above keeps its room
+                        HStack { places; Spacer(minLength: 0); AnimationRow(overlay: o, play: play).fixedSize() }
+                        VStack(spacing: 8) { places; AnimationRow(overlay: o, play: play).frame(maxWidth: .infinity, alignment: .leading) }
+                    }
+                case .caption(let c):
+                    // A preset replaces a position dragged in Adjust mode.
+                    Picker("Position", selection: Binding(get: { c.wrappedValue.position }, set: { c.wrappedValue.position = $0; c.wrappedValue.center = nil })) {
+                        ForEach(Caption.Position.allCases, id: \.self) { Text($0.rawValue) }
+                    }
+                        .pickerStyle(.segmented).accessibilityIdentifier("textPanelPosition")
                 }
-            case .caption(let c):
-                // A preset replaces a position dragged in Adjust mode.
-                Picker("Position", selection: Binding(get: { c.wrappedValue.position }, set: { c.wrappedValue.position = $0; c.wrappedValue.center = nil })) {
-                    ForEach(Caption.Position.allCases, id: \.self) { Text($0.rawValue) }
-                }
-                    .pickerStyle(.segmented).accessibilityIdentifier("textPanelPosition")
             }
         }
         .font(.callout)
