@@ -203,6 +203,7 @@ struct ContentView: View {
                                let id = items[i].id
                                Task { await replace(id, with: pick) }
                            })
+                .presentationSizing(.page) // iPad: a page, not a small form sheet, so the crop and trimmer have room
             }
         }
     }
