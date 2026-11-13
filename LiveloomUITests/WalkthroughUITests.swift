@@ -323,13 +323,14 @@ final class WalkthroughUITests: XCTestCase {
         let adjust = el("adjustToggle")
         reveal(adjust)
         adjust.tap()
-        let cropBefore = cell1.value as? String ?? ""
-        cell1.pinch(withScale: 2, velocity: 1)
-        let zoomed = cell1.value as? String ?? ""
+        // Cell 3, not the wide cell 2: iPhone Duo makes that one ~50 pt tall, too short for a pinch between its dividers.
+        let cropBefore = cell2.value as? String ?? ""
+        cell2.pinch(withScale: 2, velocity: 1)
+        let zoomed = cell2.value as? String ?? ""
         XCTAssertNotEqual(zoomed, cropBefore, "pinch in Adjust didn't zoom: \(zoomed)")
-        let grab1 = cell1.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+        let grab1 = cell2.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
         grab1.press(forDuration: 0.1, thenDragTo: grab1.withOffset(CGVector(dx: 40, dy: 30)))
-        let panned = cell1.value as? String ?? ""
+        let panned = cell2.value as? String ?? ""
         print("LL adjust crop: \(cropBefore) -> \(zoomed) -> \(panned)")
         XCTAssertNotEqual(panned, zoomed, "drag in Adjust didn't move the crop")
         shot("adjusted")
