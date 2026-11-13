@@ -290,6 +290,9 @@ extension WalkthroughUITests {
         app.swipeUp(); sleep(1); shot("about-scrolled")
         el("aboutClaudeRow").tap()
         if el("apiKeyField").waitForExistence(timeout: 5) { shot("about-claude-key"); app.navigationBars["Claude"].buttons["Done"].tap() }
+        _ = el("apiKeyField").waitForNonExistence(timeout: 5)
+        if !el("aboutDone").exists { app.swipeDown() } // iPhone Duo's short screen hides the bar with Done while About is scrolled
+        XCTAssertTrue(el("aboutDone").waitForExistence(timeout: 5), "About's Done missing after the Claude sheet")
         el("aboutDone").tap()
     }
 
