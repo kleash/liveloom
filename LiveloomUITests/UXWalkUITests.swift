@@ -11,6 +11,9 @@ extension WalkthroughUITests {
         return url
     }
 
+    /// The picker grid's bottom: iPad's popover ends well above the window's, with Sort and Filter over its last row.
+    var pickerBottom: CGFloat { min(window.maxY, el("photosView_content_scroll_view").frame.maxY) }
+
     /// Picks the newest `n` library items in date order (the last `n` in the picker), then confirms.
     func pickNewest(_ n: Int, file: StaticString = #filePath, line: UInt = #line) {
         let photos = app.images.matching(identifier: "PXGGridLayout-Info")
@@ -22,7 +25,7 @@ extension WalkthroughUITests {
         print("LL picker \(count) items: " + frames.map { "\(Int($0.minY))" }.joined(separator: ","))
         // Near each thumbnail's top (the bottom row sits partly under the picker's toolbar); again lower down if missed.
         // Only thumbnails on screen: the grid can extend under the privacy note above and the toolbar below.
-        let visible = (0..<count).filter { frames[$0].minY > 150 && frames[$0].midY < window.maxY - 60 }
+        let visible = (0..<count).filter { frames[$0].minY > 150 && frames[$0].midY < pickerBottom - 60 }
         let wanted = Array(visible.suffix(n))
         // Left of centre last: on iPhone Duo the status strip covers the right column's centres.
         // iPad's picker can drop a cell from the query between taps: it counts as selected, so no second tap undoes the first.
@@ -195,7 +198,7 @@ extension WalkthroughUITests {
         let photos = app.images.matching(identifier: "PXGGridLayout-Info")
         if photos.firstMatch.waitForExistence(timeout: 30) {
             sleep(1)
-            let free = (0..<photos.count).last { let p = photos.element(boundBy: $0); return !p.isSelected && p.frame.minY > 150 && p.frame.midY < window.maxY - 60 }
+            let free = (0..<photos.count).last { let p = photos.element(boundBy: $0); return !p.isSelected && p.frame.minY > 150 && p.frame.midY < pickerBottom - 60 }
             photos.element(boundBy: free ?? 0).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
             let confirm = app.buttons.matching(NSPredicate(format: "label IN %@ OR identifier IN %@", ["Done", "Add"], ["Done", "Add"])).firstMatch
             if confirm.waitForExistence(timeout: 5) { confirm.tap() }
