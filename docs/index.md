@@ -23,6 +23,8 @@ video or a still photo. No account, no ads, no tracking.
 - Grid layouts for any count with drag-to-resize dividers, plus Shapes, Scrapbook, Splits and Film templates
 - Swap, replace, remove and add items; crop, trim, filter, rotate and caption each one
 - Text, emoji and drawn stickers with entrance animations
+- Animate any collage: photos pop in, toss, slide in or flip in, at the speed you choose
+- 2026 Recap: twelve months as one animated collage (month-by-month, photo dump, film reel, tear-off calendar)
 - Save as a Live Photo, a video or a photo, in HD or 4K, 3 to 30 seconds long
 - Optional design help from Claude, using your own Anthropic API key
 

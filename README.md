@@ -39,8 +39,13 @@ still photo. No account, no ads, no tracking.
   for videos and Live Photos that plays the selection and marks the cover frame; a caption (top, middle or bottom;
   S, M or L; three looks; four fonts and any colour), with optional ideas from Claude.
 - Text, emoji and drawn stickers (heart, star, arrow, speech bubble, sparkle, tape) over the whole collage: drag,
-  pinch and twist them into place, or snap text to the header, middle or footer; four fonts, colours, background
-  bars, and entrance animations (fade, slide up, pop, typewriter) that play at the start of the Live Photo and video.
+  pinch and twist them into place, or snap text to the header, middle or footer; ten fonts, seven text styles,
+  colours, alignment, and entrance animations (fade, slide up, pop, typewriter) that play at the start of the Live
+  Photo and video.
+- Animation for any collage (Style tab): the photos Pop in, Toss, Slide in or Flip in at the start, with duration,
+  start delay and speed, and Replay on the preview.
+- 2026 Recap: twelve months in one animated collage, in four designs (month-by-month reveal, photo dump, film reel,
+  tear-off calendar), plus a Recap Reel and a highlight cover.
 - Tap a text overlay or a caption on the preview to edit it in a panel under the collage, which stays in view above
   the panel and the keyboard and updates as you type.
 
