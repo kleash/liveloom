@@ -22,7 +22,10 @@ struct CollageStyle {
     var titleSpaceSize = TitleSpace.defaultSize // each band's height, a fraction of the canvas height
     var mark = false // the optional "liveloom" wordmark in the bottom-right corner; off unless the user turns it on
     var start = Start.together // the exports only: the preview always plays every cell together
-    var motion: Motion? // the whole collage's choreography (a Recap design's); nil is still
+    var motion: Motion? // the whole collage's choreography (picked in Style, or a Recap design's); nil is still
+    var motionDuration = settleTime // seconds the entrance takes, 0.5...4
+    var motionSpeed = MotionSpeed.normal // of the idle loop after it
+    var motionDelay = 0.0 // seconds before the first cell moves, 0...1
     /// Together: every clip plays from the first frame. One by one: each holds its first frame until its turn (startDelay).
     enum Start: String, CaseIterable, Codable { case together = "Together", oneByOne = "One by one" }
     func gap(_ canvasWidth: CGFloat) -> CGFloat { spacing * canvasWidth / 390 }
@@ -269,9 +272,9 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
     var placedFrames = cells // each item's whole frame, top-left origin
     for p in placed { cells[p.item] = ci(p.photo); areas[p.item] = p.captionArea(items[p.item].caption); placedFrames[p.item] = p.frame }
 
-    let duration = collageDuration(items, length: length, motion: style.motion)
+    let duration = collageDuration(items, length: length, style: style)
     let frameCount = max(1, Int((duration * 30).rounded()))
-    let keyIndex = frameCount / 2
+    let keyIndex = Int((coverTime(duration, style: style) * 30).rounded())
     let delays = items.indices.map { style.start == .oneByOne ? startDelay($0, count: items.count, keyIndex: keyIndex) : 0 }
     /// The frame of item `k`'s clip (of `count` on disk) at output frame `i`: its first until its turn, then looping.
     func clipFrame(_ k: Int, _ i: Int, _ count: Int) -> Int { i < delays[k] ? 0 : (i - delays[k]) % count }
@@ -348,15 +351,17 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
         return (k: p.item, mask: mask, under: decoration(false), over: decoration(true), turn: turn, onFrame: items[p.item].caption.onFrame == true)
     }
     let animatedUntil = overlays.map(\.animationLength).max() ?? 0
-    let unitFrames = motionFrames(placed, count: items.count, canvas: canvas), cover = Double(keyIndex) / 30
+    let unitFrames = motionFrames(placed, count: items.count, canvas: canvas), cover = style.motionTime(Double(keyIndex) / 30)
+    /// Frame `i` on the choreography's clock (with no motion, just seconds), so overlay entrances fit its Duration too.
+    func clock(_ i: Int) -> Double { style.motion == nil ? Double(i) / 30 : style.motionTime(Double(i) / 30) }
     /// Overlays for frame `i` in their poses; the key photo (and so the photo export) always shows them finished.
     func overlaysAt(_ i: Int, _ poses: [Pose]) -> CIImage? {
-        guard Double(i) / 30 < animatedUntil || !poses.allSatisfy(\.isRest), i != keyIndex else { return overlayLayer }
-        return overlayImage(overlays, size: canvas, time: Double(i) / 30, poses: poses).map { CIImage(cgImage: $0) }
+        guard clock(i) < animatedUntil || !poses.allSatisfy(\.isRest), i != keyIndex else { return overlayLayer }
+        return overlayImage(overlays, size: canvas, time: clock(i), poses: poses).map { CIImage(cgImage: $0) }
     }
     /// The choreography's own layer at frame `i`, under or over the cells; nil when it draws nothing.
     func motionLayer(_ i: Int, over: Bool) -> CIImage? {
-        let t = Double(i) / 30
+        let t = clock(i)
         guard hasMotionLayer(style.motion, over: over, t: t, cover: cover) else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -372,7 +377,7 @@ private func renderCollage(items: [CollageItem], layout: CollageLayout, canvas: 
     }
     /// Output frame `i`: every cell, in its pose, over the background, then the overlays.
     func compose(_ i: Int) throws -> CIImage {
-        let pose = poses(style.motion, cells: unitFrames, overlays: overlays, t: Double(i) / 30, cover: cover)
+        let pose = poses(style.motion, cells: unitFrames, overlays: overlays, t: clock(i), cover: cover)
         var image = background
         if let under = motionLayer(i, over: false) { image = under.composited(over: image) }
         for look in looks.enumerated().sorted(by: { (pose.cells[$0.element.k].z, $0.offset) < (pose.cells[$1.element.k].z, $1.offset) }).map(\.element) {

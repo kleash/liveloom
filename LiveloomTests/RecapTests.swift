@@ -122,17 +122,6 @@ final class RecapTests: XCTestCase {
         }
     }
 
-    /// RGBA8 pixels of a JPEG, top-left origin.
-    private func pixels(_ url: URL) throws -> (data: [UInt8], width: Int, height: Int) {
-        let image = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
-        let w = image.width, h = image.height
-        var data = [UInt8](repeating: 0, count: w * h * 4)
-        let ctx = CGContext(data: &data, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        return (data, w, h)
-    }
-
     private func rgb(_ p: (data: [UInt8], width: Int, height: Int), _ pt: CGPoint) -> [Double] {
         let i = (Int(pt.y) * p.width + Int(pt.x)) * 4
         return (0..<3).map { Double(p.data[i + $0]) / 255 }
@@ -290,8 +279,8 @@ final class RecapTests: XCTestCase {
     }
 }
 
-/// Frames of `video` at `times` side by side, a quarter size, as /tmp/liveloom-shots/recap/`name`.
-func frameStrip(_ video: URL, times: [Double], name: String) async throws {
+/// Frames of `video` at `times` side by side, a quarter size, as /tmp/liveloom-shots/`folder`/`name`.
+func frameStrip(_ video: URL, times: [Double], name: String, folder: String = "recap") async throws {
     let generator = AVAssetImageGenerator(asset: AVURLAsset(url: video))
     generator.requestedTimeToleranceBefore = .zero
     generator.requestedTimeToleranceAfter = .zero
@@ -303,9 +292,20 @@ func frameStrip(_ video: URL, times: [Double], name: String) async throws {
     ctx.setFillColor(gray: 1, alpha: 1)
     ctx.fill(CGRect(x: 0, y: 0, width: ctx.width, height: h))
     for (n, f) in frames.enumerated() { ctx.draw(f, in: CGRect(x: n * (w + pad), y: 0, width: w, height: h)) }
-    let dir = URL(fileURLWithPath: "/tmp/liveloom-shots/recap")
+    let dir = URL(fileURLWithPath: "/tmp/liveloom-shots").appendingPathComponent(folder)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(dir.appendingPathComponent(name) as CFURL, "public.jpeg" as CFString, 1, nil))
     CGImageDestinationAddImage(dest, try XCTUnwrap(ctx.makeImage()), nil)
     XCTAssertTrue(CGImageDestinationFinalize(dest))
+}
+
+/// RGBA8 pixels of a JPEG, top-left origin.
+func pixels(_ url: URL) throws -> (data: [UInt8], width: Int, height: Int) {
+    let image = try XCTUnwrap(CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) })
+    let w = image.width, h = image.height
+    var data = [UInt8](repeating: 0, count: w * h * 4)
+    let ctx = CGContext(data: &data, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+    return (data, w, h)
 }

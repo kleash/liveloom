@@ -2,9 +2,40 @@ import UIKit
 
 /// A collage's choreography: how its cells, captions, overlays and backdrop enter in the first `settleTime` seconds and
 /// then idle. The preview and every export read it through `poses` and `drawMotionLayer`, so they move alike; nil (every
-/// collage but a Recap) is still. Named, so a design (or later Claude) can pick one.
+/// collage the user hasn't animated) is still. Named, so a design (or later Claude) can pick one.
 enum Motion: String, Codable, CaseIterable {
-    case reveal, toss, filmAdvance, tearOff
+    case reveal, toss, filmAdvance, tearOff, slideIn, flipIn
+
+    /// The Style tab's Animation choices; filmAdvance and tearOff need their Recap design's art.
+    static let forAnyCollage: [Motion] = [.reveal, .toss, .slideIn, .flipIn]
+
+    var title: String {
+        switch self {
+        case .reveal: "Pop in"
+        case .toss: "Toss"
+        case .slideIn: "Slide in"
+        case .flipIn: "Flip in"
+        case .filmAdvance: "Film reel"
+        case .tearOff: "Tear-off calendar"
+        }
+    }
+}
+
+/// How fast the idle loop runs once the entrance is done.
+enum MotionSpeed: String, Codable, CaseIterable {
+    case slow = "Slow", normal = "Normal", fast = "Fast"
+    var factor: Double { switch self { case .slow: 0.6; case .normal: 1; case .fast: 1.6 } }
+}
+
+extension CollageStyle {
+    /// When, in seconds, the entrance is over.
+    var motionEnd: Double { motionDelay + motionDuration }
+
+    /// The choreography's clock (the one `poses` and `drawMotionLayer` take) at `t` seconds into the collage: held at 0
+    /// for the delay, the entrance stretched from settleTime to Duration, then the idle loop at Speed.
+    func motionTime(_ t: Double) -> Double {
+        t < motionEnd ? max(0, t - motionDelay) * settleTime / motionDuration : settleTime + (t - motionEnd) * motionSpeed.factor
+    }
 }
 
 /// An element's pose relative to where the layout puts it, about its centre. Offsets are fractions of the canvas size.
@@ -70,6 +101,18 @@ private func cellPose(_ m: Motion, _ k: Int, of n: Int, frame f: CGRect, t: Doub
         p.scaleY = scale * (1 - 0.3 * bump(q)) // curled
         p.rotation = side * 0.5 * bump(q) + 0.02 * idle // then sways
         p.z = q <= 0 ? Double(100 - k) : q < 1 ? 300 : 0 // stacked with January on top, flying over everything
+    case .slideIn: // film advance for any layout: in from alternating sides, overshooting a touch; then a slow push
+        let s = waveStart(k, of: n, dur: 0.45), q = progress(t, s, 0.45), side: CGFloat = k % 2 == 0 ? -1 : 1
+        p.dx = side * (1 - easeOutBack(q)) * 1.2
+        p.opacity = q > 0 ? 1 : 0
+        p.zoom = 1 + 0.04 * abs(idle)
+    case .flipIn: // tear-off's page motion without the calendar: each cell drops from above, flipping open, then sways
+        let s = waveStart(k, of: n, dur: 0.45), q = progress(t, s, 0.45), e = easeOutCubic(q), side: CGFloat = k % 2 == 0 ? -1 : 1
+        p.dy = -(1 - e) * 0.3
+        p.scaleY = max(0.001, easeOutBack(q))
+        p.rotation = side * 0.3 * bump(q) + 0.02 * idle
+        p.opacity = q > 0 ? 1 : 0
+        p.z = q > 0 && q < 1 ? 300 : 0 // over the settled cells while it falls
     }
     return p
 }
@@ -89,12 +132,12 @@ private func overlayPose(_ m: Motion, title: Bool, index j: Int, t: Double, cove
             let e = easeOutBack(progress(t, 0.85, 0.32))
             p.dy = (e - 1) * 0.12
             p.opacity = progress(t, 0.85, 0.08)
-        case .toss, .filmAdvance:
+        case .toss, .filmAdvance, .slideIn, .flipIn:
             break
         }
         p.dy += 0.004 * idle
     } else { // stickers pop in last, then wiggle
-        let e = progress(t, 0.8 + 0.04 * Double(min(j, 8)), 0.22)
+        let e = progress(t, 0.8 + 0.04 * Double(min(j, 4)), 0.22) // the last done by 1.18 s
         p.scaleX = max(0.001, easeOutBack(e)); p.scaleY = p.scaleX
         p.opacity = e > 0 ? 1 : 0
         p.rotation = 0.15 * idle
@@ -167,7 +210,7 @@ func drawMotionLayer(_ m: Motion?, over: Bool, cells: [CGRect], t: Double, cover
         UIGraphicsPushContext(cg)
         year.draw(at: CGPoint(x: -year.size().width / 2, y: ph / 2 - year.size().height / 2))
         UIGraphicsPopContext()
-    case .toss:
+    case .toss, .slideIn, .flipIn:
         break
     }
 }
@@ -192,24 +235,27 @@ func hasMotionLayer(_ m: Motion?, over: Bool, t: Double, cover: Double) -> Bool 
     case .reveal: !over && ambientFade(t, cover: cover) > 0
     case .filmAdvance: over && ((t > 0.5 && t < 1.15) || ambientFade(t, cover: cover) > 0)
     case .tearOff: over ? t < 0.35 : t < 1.1 // the cover page, then the backboard
-    case .toss, nil: false
+    case .toss, .slideIn, .flipIn, nil: false
     }
 }
 
 /// The collage's length in seconds: the longest clip span up to `length`, or 2 s of stills; a moving collage lasts at
-/// least 3 s so its cover (the middle) comes after everything has settled.
-func collageDuration(_ items: [CollageItem], length: Double, motion: Motion?) -> Double {
+/// least 3 s, and 1 s past its entrance, so its cover comes after everything has settled.
+func collageDuration(_ items: [CollageItem], length: Double, style: CollageStyle) -> Double {
     let spans = items.filter { $0.video != nil }.map { $0.trimEnd - $0.trimStart }
     let d = spans.isEmpty ? 2.0 : min(length, spans.max()!)
-    return motion == nil ? d : max(d, 3)
+    return style.motion == nil ? d : max(d, 3, style.motionEnd + 1)
 }
 
-/// The key photo's time in a collage of `duration` seconds: its middle frame.
-func coverTime(_ duration: Double) -> Double { Double(max(1, Int((duration * 30).rounded())) / 2) / 30 }
+/// The key photo's time in a collage of `duration` seconds: its middle frame, or just after a later-ending entrance.
+func coverTime(_ duration: Double, style: CollageStyle = CollageStyle()) -> Double {
+    let middle = Double(max(1, Int((duration * 30).rounded())) / 2) / 30
+    return style.motion == nil ? middle : max(middle, ((style.motionEnd + 0.1) * 30 - 1e-6).rounded(.up) / 30) // a whole frame
+}
 
-/// The preview's clock: `elapsed` seconds looped over the collage, or the settled cover under Reduce Motion.
-func previewTime(elapsed: Double, duration: Double, reduceMotion: Bool) -> Double {
-    reduceMotion ? coverTime(duration) : elapsed.truncatingRemainder(dividingBy: Double(max(1, Int((duration * 30).rounded()))) / 30)
+/// The preview's clock: `elapsed` seconds looped over the collage, or the settled `cover` under Reduce Motion.
+func previewTime(elapsed: Double, duration: Double, cover: Double, reduceMotion: Bool) -> Double {
+    reduceMotion ? cover : elapsed.truncatingRemainder(dividingBy: Double(max(1, Int((duration * 30).rounded()))) / 30)
 }
 
 // MARK: Timing

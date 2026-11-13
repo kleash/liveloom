@@ -81,6 +81,7 @@ struct ContentView: View {
     @State private var cleanPrint: String? // `fingerprint` at the last export, draft save or draft open
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var motionStart = Date.now // the preview's choreography plays from here; Replay resets it
 
     var body: some View {
         NavigationStack {
@@ -441,6 +442,38 @@ struct ContentView: View {
                     Slider(value: $style.titleSpaceSize, in: TitleSpace.sizes).accessibilityLabel("Title space size").accessibilityIdentifier("titleSpaceSize")
                 }
             }
+            LabeledContent("Animation") {
+                Picker("Animation", selection: $style.motion) {
+                    Text("None").tag(Motion?.none)
+                    // A Recap design's own choreography shows while it is chosen.
+                    ForEach(Motion.forAnyCollage + [style.motion].compactMap { $0 }.filter { !Motion.forAnyCollage.contains($0) }, id: \.self) {
+                        Text($0.title).tag(Motion?.some($0))
+                    }
+                }
+                .accessibilityHint("How the photos come in when the collage starts.")
+                .accessibilityIdentifier("animationPicker")
+            }
+            if style.motion != nil {
+                LabeledContent("Duration \(style.motionDuration, format: .number.precision(.fractionLength(1))) s") {
+                    Slider(value: $style.motionDuration, in: 0.5...4, step: 0.1).accessibilityLabel("Animation duration").accessibilityIdentifier("animationDuration")
+                }
+                LabeledContent("Start delay \(style.motionDelay, format: .number.precision(.fractionLength(1))) s") {
+                    Slider(value: $style.motionDelay, in: 0...1, step: 0.1).accessibilityLabel("Animation start delay").accessibilityIdentifier("animationDelay")
+                }
+                LabeledContent("Speed") {
+                    Picker("Speed", selection: $style.motionSpeed) {
+                        ForEach(MotionSpeed.allCases, id: \.self) { Text($0.rawValue) }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityHint("How fast the photos drift and sway once they are in.")
+                    .accessibilityIdentifier("animationSpeed")
+                }
+                if style.motionEnd + 1 > length {
+                    Text("Length extended to \(style.motionEnd + 1, format: .number.precision(.fractionLength(0...1))) s to fit the animation")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("lengthExtendedNote")
+                }
+            }
         }
         .font(.callout)
     }
@@ -699,7 +732,7 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .accessibilityHint("One by one: in the saved collage the photos come alive one after another. The preview plays them together.")
             .accessibilityIdentifier("startPicker")
-            if length > 3 {
+            if max(length, style.motion == nil ? 0 : style.motionEnd + 1) > 3 {
                 Text("Longer than 3 s may not play in full as a Live Photo in other apps. Save as Video keeps the full length.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -1041,14 +1074,16 @@ struct ContentView: View {
             let placed = placedCells(collage, in: size, style: style) // as the exports place them
             let backdrop: Backdrop = if case .free(let t) = collage { t.backdrop } else { Backdrop(top: style.background) }
             // The choreography on the exporter's clock, looped; settled while editing and under Reduce Motion.
-            let moving = style.motion != nil && playing, duration = collageDuration(items, length: length, motion: style.motion)
+            let moving = style.motion != nil && playing, duration = collageDuration(items, length: length, style: style)
             TimelineView(.animation(minimumInterval: 1 / 30, paused: !moving)) { tl in
-            let t = previewTime(elapsed: tl.date.timeIntervalSinceReferenceDate, duration: duration, reduceMotion: !moving)
+            let cover = style.motionTime(coverTime(duration, style: style))
+            let t = style.motionTime(previewTime(elapsed: tl.date.timeIntervalSince(motionStart), duration: duration, cover: coverTime(duration, style: style),
+                                                 reduceMotion: !moving)) // on the choreography's clock, as the exporter's
             let frames = motionFrames(placed, count: items.count, canvas: size)
-            let pose = poses(style.motion, cells: frames, overlays: overlays, t: t, cover: coverTime(duration))
+            let pose = poses(style.motion, cells: frames, overlays: overlays, t: t, cover: cover)
             ZStack(alignment: .topLeading) {
                 BackdropView(top: backdrop.top, bottom: backdrop.bottom, size: size)
-                if style.motion != nil { motionCanvas(over: false, cells: frames, t: t, duration: duration) }
+                if style.motion != nil { motionCanvas(over: false, cells: frames, t: t, cover: cover) }
                 ForEach(placed.filter { items.indices.contains($0.item) }.map { (id: items[$0.item].id, cell: $0) }, id: \.id) { entry in
                     let p = entry.cell, i = p.item, cell = p.photo
                     let item = items[i], cellPose = pose.cells.indices.contains(i) ? pose.cells[i] : .rest
@@ -1107,7 +1142,7 @@ struct ContentView: View {
                         .accessibilityAction(named: "Swap with next cell") { _ = swap(i, (i + 1) % items.count) }
                         .accessibilityIdentifier("cell-\(i)")
                 }
-                if style.motion != nil { motionCanvas(over: true, cells: frames, t: t, duration: duration).zIndex(1000) }
+                if style.motion != nil { motionCanvas(over: true, cells: frames, t: t, cover: cover).zIndex(1000) }
                 if free == nil { // the grid lies in what the title space leaves
                     let ts = style.titleSpace, top = ts.top(style.titleSpaceSize)
                     let band = CGSize(width: size.width, height: size.height * (1 - top - ts.bottom(style.titleSpaceSize)))
@@ -1156,12 +1191,23 @@ struct ContentView: View {
             }
         }
         .aspectRatio(aspect.size.width / aspect.size.height, contentMode: .fit)
+        .overlay(alignment: .bottomTrailing) { // once settled the choreography is easy to miss
+            if style.motion != nil, playing {
+                Button("Replay", systemImage: "play.fill") { motionStart = .now }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderedProminent)
+                    .tint(.black.opacity(0.55))
+                    .padding(8)
+                    .accessibilityHint("Plays the animation again from the start.")
+                    .accessibilityIdentifier("replayMotion")
+            }
+        }
     }
 
     /// The choreography's own layer (confetti, light leaks, the calendar block), drawn as the exporter draws it.
-    private func motionCanvas(over: Bool, cells: [CGRect], t: Double, duration: Double) -> some View {
+    private func motionCanvas(over: Bool, cells: [CGRect], t: Double, cover: Double) -> some View {
         Canvas { ctx, size in
-            ctx.withCGContext { drawMotionLayer(style.motion, over: over, cells: cells, t: t, cover: coverTime(duration), size: size, in: $0) }
+            ctx.withCGContext { drawMotionLayer(style.motion, over: over, cells: cells, t: t, cover: cover, size: size, in: $0) }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
