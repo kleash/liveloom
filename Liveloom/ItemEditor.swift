@@ -67,23 +67,25 @@ struct ItemEditor: View {
     @State private var ideaError = ""
     @State private var rendering = false // a look preview is being rendered
     @State private var hasKey = false // read once on appear: the body runs on every slider tick and this is a Keychain read
+    @FocusState private var typing: Bool // the caption field: Swap, Replace and the crop hint make way for it above the keyboard
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 16) {
-                HStack {
-                    Button("Swap", systemImage: "arrow.left.arrow.right") { onSwap() }
-                        .accessibilityHint("Then tap the cell to swap this one with.")
-                        .accessibilityIdentifier("swapButton")
-                    PhotosPicker(selection: $replacement, matching: .any(of: [.images, .videos, .livePhotos]), photoLibrary: .shared()) {
-                        Label("Replace", systemImage: "photo.badge.arrow.down")
+                if !typing {
+                    HStack {
+                        Button("Swap", systemImage: "arrow.left.arrow.right") { onSwap() }
+                            .accessibilityHint("Then tap the cell to swap this one with.")
+                            .accessibilityIdentifier("swapButton")
+                        PhotosPicker(selection: $replacement, matching: .any(of: [.images, .videos, .livePhotos]), photoLibrary: .shared()) {
+                            Label("Replace", systemImage: "photo.badge.arrow.down")
+                        }
+                        .accessibilityHint("Picks another photo or video for this cell.")
+                        .accessibilityIdentifier("replaceButton")
                     }
-                    .accessibilityHint("Picks another photo or video for this cell.")
-                    .accessibilityIdentifier("replaceButton")
+                    .buttonStyle(.bordered)
+                    .font(.callout)
                 }
-                .buttonStyle(.bordered)
-                .font(.callout)
-                .onChange(of: replacement) { if let replacement { onReplace(replacement) } }
                 GeometryReader { geo in
                     let size = geo.size.width / geo.size.height > cellAspect
                         ? CGSize(width: geo.size.height * cellAspect, height: geo.size.height)
@@ -104,7 +106,7 @@ struct ItemEditor: View {
                         }
                 }
                 .frame(minHeight: 160) // stays usable in landscape; the controls below scroll
-                Text("Pinch to zoom, drag to move").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true) // its label says it
+                if !typing { Text("Pinch to zoom, drag to move").font(.caption).foregroundStyle(.secondary).accessibilityHidden(true) } // its label says it
                 ScrollView {
                     VStack(spacing: 16) {
                         adjustments
@@ -116,6 +118,7 @@ struct ItemEditor: View {
                 .scrollBounceBehavior(.basedOnSize)
             }
             .padding()
+            .onChange(of: replacement) { if let replacement { onReplace(replacement) } }
             .onAppear { hasKey = APIKeyStore.load() != nil }
             .onDisappear { frameTask?.cancel() } // its binding's index may no longer exist
             // Off the main thread, one at a time, latest wins: a slider drag changes the look ~60 times a second and each
@@ -186,6 +189,7 @@ struct ItemEditor: View {
             HStack {
                 TextField("Caption", text: $item.caption.text)
                     .textFieldStyle(.roundedBorder)
+                    .focused($typing)
                     .accessibilityIdentifier("captionField")
                 if hasKey { // Claude's optional extra; out of sight without a key
                     Button { Task { await suggest() } } label: { Label("Suggest", systemImage: "sparkles") }
