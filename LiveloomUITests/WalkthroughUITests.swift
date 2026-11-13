@@ -142,7 +142,9 @@ final class WalkthroughUITests: XCTestCase {
 
     /// With the text panel open the whole collage lies in the window, above the panel (and the keyboard, if shown).
     func assertPreviewAbovePanel(file: StaticString = #filePath, line: UInt = #line) {
-        let cells = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'cell-'")).allElementsBoundByIndex.map(\.frame)
+        let all = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'cell-'")).allElementsBoundByIndex
+        // iPad also lists the main screen's cells behind the panel; the panel's own preview comes last, so the last per id wins.
+        let cells = Array(Dictionary(all.map { ($0.identifier, $0.frame) }, uniquingKeysWith: { $1 }).values)
         guard let first = cells.first else { return XCTFail("no cells over the text panel", file: file, line: line) }
         let union = cells.reduce(first) { $0.union($1) }, panel = el("textPanel").frame
         let keyboard = app.keyboards.firstMatch.exists ? app.keyboards.firstMatch.frame.minY : window.maxY
