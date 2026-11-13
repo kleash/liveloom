@@ -19,23 +19,32 @@ extension WalkthroughUITests {
         let photos = app.images.matching(identifier: "PXGGridLayout-Info")
         guard photos.firstMatch.waitForExistence(timeout: 60) else { return XCTFail("picker photos not found", file: file, line: line) }
         sleep(3) // a fresh install's picker slides its grid down under a privacy note after it appears
-        let count = photos.count
-        // snapshot() gives .zero rather than failing for a cell the grid counts but hasn't made yet (iPad's large picker).
-        let frames = (0..<count).map { (try? photos.element(boundBy: $0).snapshot().frame) ?? .zero }
-        print("LL picker \(count) items: " + frames.map { "\(Int($0.minY))" }.joined(separator: ","))
-        // Near each thumbnail's top (the bottom row sits partly under the picker's toolbar); again lower down if missed.
-        // Only thumbnails on screen: the grid can extend under the privacy note above and the toolbar below.
-        let visible = (0..<count).filter { frames[$0].minY > 150 && frames[$0].midY < pickerBottom - 60 }
-        let wanted = Array(visible.suffix(n))
-        // Left of centre last: on iPhone Duo the status strip covers the right column's centres.
-        // iPad's picker can drop a cell from the query between taps: it counts as selected, so no second tap undoes the first.
-        func selected(_ i: Int) -> Bool { (try? photos.element(boundBy: i).snapshot().isSelected) ?? true }
-        for (dx, dy) in [(0.5, 0.15), (0.5, 0.5), (0.5, 0.3), (0.25, 0.3)] {
-            for i in wanted where !selected(i) {
-                photos.element(boundBy: i).coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy)).tap()
+        // A short screen (iPhone Duo) holds fewer than `n`: the rest come from further down the grid, scrolled into view.
+        var need = n
+        for _ in 0..<4 where need > 0 {
+            if need < n {
+                let c = app.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.55)) // vertical drags scroll, they don't select
+                c.press(forDuration: 0.01, thenDragTo: c.withOffset(CGVector(dx: 0, dy: -250)), withVelocity: .slow, thenHoldForDuration: 0.3)
             }
+            let count = photos.count
+            // snapshot() gives .zero rather than failing for a cell the grid counts but hasn't made yet (iPad's large picker).
+            let frames = (0..<count).map { (try? photos.element(boundBy: $0).snapshot().frame) ?? .zero }
+            print("LL picker \(count) items: " + frames.map { "\(Int($0.minY))" }.joined(separator: ","))
+            // Near each thumbnail's top (the bottom row sits partly under the picker's toolbar); again lower down if missed.
+            // Only thumbnails on screen: the grid can extend under the privacy note above and the toolbar below.
+            // Left of centre last: on iPhone Duo the status strip covers the right column's centres.
+            // iPad's picker can drop a cell from the query between taps: it counts as selected, so no second tap undoes the first.
+            func selected(_ i: Int) -> Bool { (try? photos.element(boundBy: i).snapshot().isSelected) ?? true }
+            let visible = (0..<count).filter { frames[$0].minY > 150 && frames[$0].midY < pickerBottom - 60 && !selected($0) }
+            let wanted = Array(visible.suffix(need))
+            for (dx, dy) in [(0.5, 0.15), (0.5, 0.5), (0.5, 0.3), (0.25, 0.3)] {
+                for i in wanted where !selected(i) {
+                    photos.element(boundBy: i).coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy)).tap()
+                }
+            }
+            print("LL picker selected \(wanted.filter(selected).count) of \(need)")
+            need -= wanted.count
         }
-        print("LL picker selected \(wanted.filter(selected).count) of \(n)")
         let confirm = app.buttons.matching(NSPredicate(format: "label IN %@ OR identifier IN %@", ["Done", "Add"], ["Done", "Add"])).firstMatch
         guard confirm.waitForExistence(timeout: 5) else { return XCTFail("picker confirm not found", file: file, line: line) }
         confirm.tap()
