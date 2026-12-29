@@ -8,8 +8,7 @@ Liveloom is a free, open-source app for iPhone and iPad. Pick 2 to 12 moments, c
 (hearts, film strip, scrapbook prints, waves), add captions and stickers, and save the collage as a Live Photo, a
 video or a still photo. No account, no ads, no tracking.
 
-<!-- TODO: replace with the real App Store link and Apple's official badge artwork once the app is live. -->
-[Download on the App Store](#) *(coming soon)*
+[Download on the App Store](https://apps.apple.com/app/id6833274289)
 
 ## Screenshots
 

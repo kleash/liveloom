@@ -9,9 +9,7 @@ still photo. No account, no ads, no tracking.
 
 <p align="center"><img src="docs/assets/recap.gif" alt="A 2026 Recap tear-off calendar: the pages tear off and land month by month" width="360"></p>
 
-<!-- TODO: App Store badge. Once the app is live, replace "#" with its App Store URL and use Apple's official
-     "Download on the App Store" badge artwork (https://developer.apple.com/app-store/marketing/guidelines/). -->
-[**Download on the App Store**](#) (coming soon) · [Website](https://kleash.github.io/liveloom/) ·
+[**Download on the App Store**](https://apps.apple.com/app/id6833274289) · [Website](https://kleash.github.io/liveloom/) ·
 [Support](https://kleash.github.io/liveloom/support) · [Privacy](https://kleash.github.io/liveloom/privacy) · [How to make a Live Photo collage](https://kleash.github.io/liveloom/how-to-make-a-live-photo-collage)
 
 ## Features

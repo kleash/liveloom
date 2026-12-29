@@ -129,5 +129,4 @@ badge and no Live Photo effects in other apps.
 If you only need a still collage, any collage app will do. If you want one that moves and is still a Live Photo,
 Liveloom makes it in a few taps.
 
-<!-- TODO: replace "#" with the App Store link once the app is live. -->
-[Download Liveloom on the App Store](#) *(coming soon)* · [Support and FAQ](support) · [Liveloom home](./)
+[Download Liveloom on the App Store](https://apps.apple.com/app/id6833274289) · [Support and FAQ](support) · [Liveloom home](./)
